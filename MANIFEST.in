@@ -1,0 +1,4 @@
+include CHANGELOG.md
+include examples/plane_wave.py
+include tests/test_solver.py
+include src/tube_fdtd/yee.cu

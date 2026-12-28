@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "tube-fdtd"
+version = "0.1.1rc1"
+description = "Rectilinear 3D Yee solver with CPU, single-GPU and spectral readout support"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = ["numpy>=1.24,<3"]
+
+[project.optional-dependencies]
+ports = ["scipy>=1.10"]
+cuda12 = ["cupy-cuda12x==13.6.0"]
+
+[tool.setuptools]
+package-dir = {"" = "src"}
+packages = ["tube_fdtd"]
+include-package-data = false
+
+[tool.setuptools.package-data]
+tube_fdtd = ["yee.cu"]
