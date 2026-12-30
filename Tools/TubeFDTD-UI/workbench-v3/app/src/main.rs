@@ -7,10 +7,11 @@ fn base() -> PathBuf {
     tube_studio::installation_root().expect("可执行文件安装路径无效")
 }
 fn worker() -> PathBuf {
+    let entry = if cfg!(target_os = "macos") { "local/mac_worker.py" } else { "local/worker.py" };
     #[cfg(all(test, feature = "optics-audit"))]
-    { return PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../local/worker.py"); }
+    { return PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..").join(entry); }
     #[cfg(not(all(test, feature = "optics-audit")))]
-    base().join("local/worker.py")
+    base().join(entry)
 }
 
 #[cfg(all(test, feature = "optics-audit"))]

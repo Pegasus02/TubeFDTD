@@ -15,7 +15,8 @@ import numpy as np
 HERE = Path(__file__).resolve().parents[1]
 FIX = HERE.parent/"spec/fixtures"
 PY = [sys.executable,"-I","-B","-X","utf8"]
-WORKER = [*PY,str(HERE/"worker.py"),"--stdio"]
+ENTRY = "mac_worker.py" if sys.platform == "darwin" else "worker.py"
+WORKER = [*PY,str(HERE/ENTRY),"--stdio"]
 read = lambda p:json.loads(p.read_bytes())
 pack = lambda x:(json.dumps(x,ensure_ascii=False,allow_nan=False)+"\n").encode()
 digest = lambda path:hashlib.sha256(path.read_bytes()).hexdigest()

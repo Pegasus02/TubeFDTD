@@ -35,7 +35,19 @@ Copy-Item -LiteralPath .\target\release\TubeFDTD.exe -Destination .\bin\TubeFDTD
 
 ### macOS
 
-在配有 Rust 与命令行开发工具的 Mac 上，以本机架构构建。此公开版尚未在 macOS 实机验证。下面提供源码启动方式，不包含预签名的 App 或 DMG。
+在配有 Rust 与命令行开发工具的 Mac 上，以本机架构构建。已在 Apple Silicon 上验证桌面启动、本机 CPU FP64、SSH 配对和远端结果读取。下面的方式生成本机临时签名的应用，依赖用户目录中的 Python 环境，不可直接复制到其他机器。
+
+```sh
+runtime="$HOME/Library/Application Support/TubeFDTD/venv"
+python3.11 -m venv "$runtime"
+"$runtime/bin/python3" -m pip install numpy==1.26.4
+python3.11 package_macos.py
+open "$HOME/Applications/TubeFDTD.app"
+```
+
+打包脚本会校验内核和远端包，按锁文件构建。已有同名应用时可用 `--output` 指定新的 .app 路径。转换由 `local/mac_worker.py` 在子进程中执行。父进程每隔约 50 毫秒检查常驻内存，超过 2 GiB 或 120 秒时终止转换。采样间隔内的短时内存峰值可能超过该值。
+
+也可从源码目录直接启动。
 
 ```sh
 python3.11 -m venv venv

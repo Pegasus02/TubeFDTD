@@ -7,6 +7,7 @@ mod platform;
 mod preflight;
 mod process;
 mod records;
+pub use records::reopen_directory;
 mod results;
 #[cfg(test)]
 mod tests;

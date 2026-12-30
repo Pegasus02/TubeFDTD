@@ -277,6 +277,11 @@ fn check_installation(worker: &Path) -> Res<()> {
 
 pub fn execute(root: &Path, request: &Value, emit: &mut dyn FnMut(Value)) -> Res<()> {
     check_installation(&crate::worker())?;
+    #[cfg(target_os = "macos")]
+    check(
+        fs::read(crate::worker()).map_err(io)? == include_bytes!("../../local/mac_worker.py"),
+        "STALE:macOS 转换启动器与程序版本不一致",
+    )?;
     let op = text(&request["op"])?;
     let launch = op == "launch";
     let uid = text(&request["id"])?;
