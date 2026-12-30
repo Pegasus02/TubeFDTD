@@ -12,6 +12,19 @@ ROOT = Path(__file__).resolve().parent
 HOME = Path.home()
 
 
+def build_icon(iconset: Path, output: Path):
+    """Render the standard and Retina variants from one transparent master."""
+    source = ROOT/"assets/TubeFDTD.png"
+    iconset.mkdir()
+    for points in (16, 32, 128, 256, 512):
+        for scale, suffix in ((1, ""), (2, "@2x")):
+            size = str(points * scale)
+            target = iconset/f"icon_{points}x{points}{suffix}.png"
+            subprocess.run(["sips", "-z", size, size, source, "--out", target],
+                           stdout=subprocess.DEVNULL, check=True)
+    subprocess.run(["iconutil", "-c", "icns", iconset, "-o", output], check=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, default=HOME/"Applications/TubeFDTD.app")
@@ -38,6 +51,8 @@ def main():
         res = contents/"Resources"
         mac.mkdir(parents=True)
         res.mkdir()
+        icon = res/"TubeFDTD.icns"
+        build_icon(Path(tmp)/"TubeFDTD.iconset", icon)
         shutil.copy2(binary, mac/"TubeFDTD")
         for src in [ROOT/"local", ROOT/"Examples", ROOT.parents[1]/"TubeFDTD-rc1",
                     ROOT/"bin/remote-package"]:
@@ -46,6 +61,7 @@ def main():
         (mac/"remote-package").symlink_to("../Resources/remote-package")
         with (contents/"Info.plist").open("wb") as stream:
             plistlib.dump(dict(CFBundleName="TubeFDTD", CFBundleExecutable="TubeFDTD",
+                               CFBundleIconFile=icon.name,
                                CFBundleIdentifier="local.tubefdtd.workbench",
                                CFBundleShortVersionString="0.3.0", CFBundleVersion="300",
                                CFBundlePackageType="APPL", NSHighResolutionCapable=True), stream)

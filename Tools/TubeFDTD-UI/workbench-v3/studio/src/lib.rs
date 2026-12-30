@@ -100,9 +100,12 @@ pub fn run_with_backend(port: Box<dyn api::Port>, options: Options, backend: Bac
 }
 fn native(port: Box<dyn api::Port>, options: Options, fixture: bool, backend: Option<BackendCall>) -> Result<()> {
     std::fs::create_dir_all(&options.root).map_err(io)?;
+    let icon = eframe::icon_data::from_png_bytes(include_bytes!("../../assets/TubeFDTD.png"))
+        .map_err(io)?;
     let config = eframe::NativeOptions {
         viewport: ViewportBuilder::default()
             .with_app_id("TubeFDTD.Studio.v3")
+            .with_icon(icon)
             .with_inner_size([1366., 860.])
             .with_min_inner_size([780., 440.]),
         persist_window: false,
