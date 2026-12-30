@@ -1,0 +1,4 @@
+# CPython 3.11, Windows x64. Install to %LOCALAPPDATA%/TubeFDTD/cad-v2
+# pip install --python-version 3.11 --only-binary=:all: --no-compile --require-hashes --target <directory> -r cad_requirements.txt
+cadquery-ocp-novtk==8.0.1.2.0 --hash=sha256:9d2b820e4673baef7e5be7a4f25cc3df25b57620b9ef1d489a11578a33c1f764
+cadquery-ocp-proxy==8.0.1.2.0 --hash=sha256:8b72d2a3c70d4da65e076dab6b526cce754a6f8a63c1c6881954ae034299be8c

@@ -1,0 +1,26 @@
+[
+  {
+    "engine": "local.cpu",
+    "device_index": null,
+    "precision": "fp32",
+    "profile": null
+  },
+  {
+    "engine": "local.gpu",
+    "device_index": 0,
+    "precision": "fp32",
+    "profile": null
+  },
+  {
+    "engine": "remote.cpu",
+    "device_index": null,
+    "precision": "fp32",
+    "profile": "cluster-test"
+  },
+  {
+    "engine": "remote.gpu",
+    "device_index": 0,
+    "precision": "fp32",
+    "profile": "cluster-test"
+  }
+]

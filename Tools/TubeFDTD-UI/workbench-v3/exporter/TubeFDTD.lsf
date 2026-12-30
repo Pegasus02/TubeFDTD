@@ -1,0 +1,189 @@
+# TubeFDTD 0.3.0 | Lumerical FDTD v261 | trusted layout snapshot
+# Execute once on a trusted, already open project. No save, solve, setup,
+# material-library extraction, Python, shell, dynamic code, or result access.
+function tube_export_v1(destination) {
+    if (length(destination)==0) { return "Cancelled."; }
+    if (lower(fileextension(destination))!="json") { destination=destination+".json"; }
+    # v261 on Windows can report success on a non-ASCII jsonsave path
+    # without having created a file. Use a local leaf in the chosen folder.
+    base0=filebasename(destination);
+    if (length(base0)==0) { return "Name required. Use project.json."; }
+    for (ix=1:length(base0)) {
+        if (findstring("abcdefghijklmnopqrstuvwxyz0123456789_- .()",lower(substring(base0,ix,1)))==-1) {
+            return "Use a simple ASCII file name such as project.json. Chinese folder names are OK.";
+        }
+    }
+    leaf=base0+"."+fileextension(destination);
+    if (length(filebasename(currentfilename))==0) {return "Open a saved trusted FDTD project first.";}
+    if (fileexists(destination)) { return "Refusing overwrite. Choose a new JSON filename."; }
+    schema="tube-optics/1";
+    exporter="TubeFDTD/0.3.0";
+    units="m,s,Hz,deg";
+    source=struct;
+    source.product="Lumerical FDTD";
+    source.version=version;
+    source.file=filebasename(currentfilename)+".fsp";
+    global_source=struct;
+    for (key=splitstring(getglobalsource,endl)) {
+        global_source=setfield(global_source,key,getglobalsource(key));
+    }
+    global_monitor=struct;
+    for (key=splitstring(getglobalmonitor,endl)) {
+        global_monitor=setfield(global_monitor,key,getglobalmonitor(key));
+    }
+    # Only known optical properties are eligible. Never fetch scripts, paths or field data.
+    fields="|"+
+        "Nyquist limit|actual sampling|align to frequency monitor center|allow grading in x|allow grading in y|allow grading in z|"+
+        "allow symmetry on all boundaries|alpha|always use complex fields|amplitude|angle|angle phi|"+
+        "angle theta|aperture|apodization|apodization center|apodization freq width|apodization time width|"+
+        "auto scale pml parameters|auto shutoff max|auto shutoff min|auto update|background material|bandwidth|"+
+        "base amplitude|base angle|base height|base width|based on a structure|beam parameters|"+
+        "beam radius ws|bend location|bend location X|bend location Y|bend location Z|bend orientation|"+
+        "bend radius|bent waveguide|bfast alpha|bfast dt multiplier|bloch units|broadband|"+
+        "buffer|calculate characteristic impedance|calculate group delay|center frequency|center wavelength|center x|"+
+        "center y|center z|centers|checkpoint at shutoff|checkpoint during simulation|checkpoint period|"+
+        "color opacity|conformal meshing refinement|custom frequency samples|define x mesh by|define y mesh by|define z mesh by|"+
+        "delta|desired sampling|detail|dimension|dipole type|direction|"+
+        "directly defined|distance from waist|divergence angle|down sample X|down sample Y|down sample Z|"+
+        "down sample time|dt|dt stability factor|dx|dy|dz|"+
+        "eliminate dc|eliminate discontinuities|equivalent index|equivalent x index|equivalent y index|equivalent z index|"+
+        "extend structure through pml|first axis|focus distance|force symmetric x mesh|force symmetric y mesh|force symmetric z mesh|"+
+        "fractional offset for group delay|frequency|frequency center|frequency dependent profile|frequency extrapolation|frequency points|"+
+        "frequency span|frequency start|frequency stop|grading factor|grid attribute name|height|"+
+        "imported index|imported power|imported wavelength start|imported wavelength stop|index|index units|"+
+        "injection axis|injection plane|inner radius|inner radius 2|integration shape|kx|"+
+        "ky|kz|make ellipsoid|material|max source time signal length|maximum convolution time window|"+
+        "maximum frequency|maximum wavelength|mesh accuracy|mesh allowed size increase factor|mesh cells per wavelength|mesh cells x|"+
+        "mesh cells y|mesh cells z|mesh distance between fixed points|mesh frequency max|mesh frequency min|mesh merge distance|"+
+        "mesh minimum neighbor size|mesh order|mesh refinement|mesh size reduction factor|mesh step for metals|mesh type|"+
+        "mesh wavelength max|mesh wavelength min|meshing refinement|meshing tolerance|min mesh step|min sampling per cycle|"+
+        "minimum frequency|minimum wavelength|mode selection|monitor frequency points|monitor type|multifrequency mode calculation|"+
+        "number of field profile samples|number of frequency points|number of trial modes|numerical aperture|nx|ny|"+
+        "nz|offset|optimize for short pulse|outer radius|outer radius 2|output Ex|"+
+        "output Ey|output Ez|output Hx|output Hy|output Hz|output Px|"+
+        "output Py|output Pz|output power|override advanced global monitor settings|override color opacity from material database|override global monitor settings|"+
+        "override global source settings|override mesh order from material database|override simulation bandwidth for mesh generation|override x mesh|override y mesh|override z mesh|"+
+        "param1|param2|partial spectral average|phase|phase shift|phi|"+
+        "plane wave type|pml alpha|pml alpha polynomial|pml kappa|pml layers|pml max layers|"+
+        "pml min layers|pml polynomial|pml profile|pml sigma|pml termination|pml type|"+
+        "polarization|polarization angle|poles|pulse type|pulselength|radius|"+
+        "radius 1|radius 2|record data in pml|record local field|render type|rotation 1|"+
+        "rotation 2|rotation 3|rotation offset|same settings on all boundaries|sample spacing|second axis|"+
+        "selected mode number|selected mode numbers|set angular profile|set based on source angle|set color opacity from material database|set equivalent index|"+
+        "set frequency|set maximum convolution time window|set maximum mesh step|set mesh multiplier|set mesh order from material database|set process grid|"+
+        "set simulation bandwidth|set time domain|set wavelength|simulation bandwidth|simulation frequency max|simulation frequency min|"+
+        "simulation temperature|simulation time|simulation type|simulation wavelength max|simulation wavelength min|snap pec to yee cell boundary|"+
+        "source index|source mode|source port|source power|source selected mode|source shape|"+
+        "source type|spatial interpolation|spatial profile|standard fourier transform|start time|stop time|"+
+        "structure|theta|theta start|theta stop|third axis|time start|"+
+        "time stop|total amplitude|total spectral average|use auto shutoff|use bfast fdtd|use divergence checking|"+
+        "use early shutoff|use global source settings|use mesh step for metals|use relative coordinates|use simulation limits|use source limits|"+
+        "use wavelength spacing|user specified mesh x|user specified mesh y|user specified mesh z|vertices|waist|"+
+        "waist radius|waist radius w0|wavelength center|wavelength span|wavelength start|wavelength stop|"+
+        "x|x max|x max bc|x mesh multiplier|x min|x min bc|"+
+        "x rotation|x span|x0|x1|x2|y|"+
+        "y max|y max bc|y mesh multiplier|y min|y min bc|y rotation|"+
+        "y span|y0|y1|y2|z|z max|"+
+        "z max bc|z mesh multiplier|z min|z min bc|z position|z rotation|"+
+        "z span|z0|z1|z2|";
+    prior=groupscope;
+    objects=cell(1);objects.clear;
+    queue={"::model"};
+    parents={""};
+    head=1;
+    for (0;head<=length(queue);0) {
+        path0=queue{head};
+        parent_id=parents{head};
+        head=head+1;
+        groupscope(path0);
+        selectall;
+        nobj=getnumber;
+        if(nobj>0) {
+            for(j=1:nobj) {
+                rec=struct;
+                rec.id="o"+num2str(length(objects)+1);
+                rec.ordinal=j;
+                rec.name=get("name",j);
+                rec.type=get("type",j);
+                rec.parent=parent_id;
+                rec.enabled=get("enabled",j);
+                path1=path0+"::"+rec.name;
+                props=struct;
+                diagnostics="";
+                addressable=(length(rec.name)>0) & (findstring(rec.name,"::")==-1);
+                # get(...,j) disambiguates repeated leaf names of one type.
+                # Repeated containers have no unique path for groupscope.
+                if(addressable) {
+                    hits=getnamednumber(path1);
+                    if (hits==0) { addressable=0; }
+                    if (hits>1) {
+                        addressable=(rec.type=="Rectangle") | (rec.type=="Circle") | (rec.type=="Ring") | (rec.type=="Polygon") | (rec.type=="Mesh") | (rec.type=="DFTMonitor") | (rec.type=="DipoleSource");
+                        for (sibling=1:nobj) {
+                            if ((get("name",sibling)==rec.name) & (get("type",sibling)!=rec.type)) {addressable=0;}
+                        }
+                    }
+                }
+                if(addressable) {
+                    keys=splitstring(getnamed(path1),endl);
+                    for (key=keys) {
+                        ok=(findstring(fields,"|"+key+"|")!=-1) & (findstring(key,"|")==-1);
+                        if ((rec.type=="Layout Group") | (rec.type=="Structure Group") | (rec.type=="Analysis Group")) {
+                            ok=(findstring("|x|y|z|first axis|second axis|third axis|rotation 1|rotation 2|rotation 3|use relative coordinates|","|"+key+"|")!=-1) & (findstring(key,"|")==-1);
+                        }
+                        if ((ok==0) & (key!="name") & (key!="type") & (key!="enabled")) {
+                            if ((rec.type!="Structure Group") & (rec.type!="Analysis Group") & (rec.type!="Layout Group") & (findstring(key,"global source ")!=1) & (findstring(key,"global monitor ")!=1)) {
+                                diagnostics=diagnostics+"Unmapped property: "+key+". ";
+                            }
+                        }
+                        if (ok) {
+                            prop_error="";
+                            try { props=setfield(props,key,get(key,j)); } catch(prop_error);
+                            if(length(prop_error)>0) {diagnostics=diagnostics+"Unreadable: "+key+". ";}
+                        }
+                    }
+                    if ((rec.type=="Structure Group") | (rec.type=="Analysis Group") | (rec.type=="Layout Group") | (rec.type=="PortGroup") | (rec.type=="FDTD")) {
+                        queue.append(path1);parents.append(rec.id);
+                    }
+                    if ((rec.type=="Structure Group") | (rec.type=="Analysis Group")) {diagnostics=diagnostics+"Static children only. No setup, analysis, or parameter scripts."; }
+                } else { diagnostics="Ambiguous group/object path. Check names. "; }
+                if (isfield(props,"material")) {
+                    if (props.material!="<Object defined dielectric>") {
+                        diagnostics=diagnostics+"Material library or dispersion dependency. Name only, no rights to redistribute data assumed. ";
+                    }
+                }
+                if (isfield(props,"background material")) {
+                    if (getfield(props,"background material")!="<Object defined dielectric>") {
+                        diagnostics=diagnostics+"Background database material. Name only, library data excluded. ";
+                    }
+                }
+                if ((findstring(lower(rec.type),"import")!=-1) | (findstring(lower(rec.type),"gridattribute")!=-1)) {
+                    diagnostics=diagnostics+"External asset excluded. Requires authorization and a supported reader. ";
+                }
+                # v261 serializes an empty struct as JSON null.
+                if (isfield(props,"x")==0) {
+                    props.incomplete=1;
+                    diagnostics=diagnostics+"Missing position. ";
+                }
+                if (length(diagnostics)>1900) {diagnostics=substring(diagnostics,1,1900)+" ... [more unmapped settings]";}
+                rec.props=props;
+                rec.diagnostics=diagnostics;
+                objects.append(rec);
+            }
+        }
+    }
+    groupscope(prior);
+    if (length(objects)==0) {return "Nothing selected for export.";}
+    home=pwd;
+    cd(filedirectory(destination));
+    if (fileexists(leaf)) {
+        cd(home);
+        return "Refusing overwrite. Choose a new JSON filename.";
+    }
+    err="";
+    try {jsonsave(leaf,schema,exporter,units,source,global_source,global_monitor,objects);} catch(err);
+    wrote=fileexists(leaf);
+    cd(home);
+    if ((length(err)>0) | (wrote==0)) {return "Export failed. Use a new writable directory and project.json. "+err;}
+    return "TubeFDTD project exported to "+destination;
+}
+?tube_export_v1(filesavedialog("*.json"));

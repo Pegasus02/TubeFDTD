@@ -1,0 +1,31 @@
+{
+  "fixture_only": true,
+  "config": "plane-a.json",
+  "monitor_start": [
+    8,
+    0,
+    0
+  ],
+  "monitor_stop": [
+    9,
+    5,
+    3
+  ],
+  "center_x_nm": 425,
+  "td_shape": [
+    3,
+    32,
+    6,
+    4
+  ],
+  "td_bytes_per_file": 18432,
+  "fd_shape": [
+    1,
+    3,
+    1,
+    5,
+    3
+  ],
+  "fd_bytes_per_file": 720,
+  "raw_bytes": 38304
+}

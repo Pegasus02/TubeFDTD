@@ -1,0 +1,12 @@
+* text=auto eol=lf
+*.png binary
+*.jpg binary
+*.zip binary
+*.exe binary
+*.dmg binary
+
+# Preserve the original byte streams and checksums of generated fixtures.
+Tools/TubeFDTD-UI/workbench-v3/Examples/Optics/*.json -text !eol -whitespace
+Tools/TubeFDTD-UI/workbench-v3/spec/fixtures/overlap/*.json -text !eol -whitespace
+Tools/TubeFDTD-UI/workbench-v3/Examples/CAD/*.step -text !eol -whitespace
+Tools/TubeFDTD-UI/workbench-v3/Examples/CAD/*.stp -text !eol -whitespace

@@ -1,0 +1,9 @@
+{
+  "src/tube_fdtd/__init__.py": "20d1ea47ffb95411fce36a364fb9c0db6a0ab311861fa3daa517e8ff6c235e3c",
+  "src/tube_fdtd/core.py": "9864eb2ed2895691cd6c6963b283d606e00312b1f31e00ff105b0e32f24be117",
+  "src/tube_fdtd/cuda.py": "5e36791ce51e2c0dce936db296aa27285d501801c7ef7d31377ef69b8c1cfeb4",
+  "src/tube_fdtd/monitors.py": "2ee6bb53818161fedb905ade20c714cf93a23fe2129558e467a30c338057aa9f",
+  "src/tube_fdtd/pml.py": "f7533202df8ebfc00c6462ab8d9fda413ba9379429e839de0714f8fd644ef997",
+  "src/tube_fdtd/probe.py": "b4ec6eba1f217acfdc994a1767a5fda8f744883a64b7acced52ecabf69483e73",
+  "src/tube_fdtd/yee.cu": "bae24cf4b69a6fe30da2d13ea581d21cd462907ddfdf2a5c64d7a43299c582a2"
+}

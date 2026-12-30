@@ -1,0 +1,283 @@
+{
+  "assembly": {
+    "external_gap_nm": 100,
+    "interfilm_gap_nm": null,
+    "top_clad_nm": 100,
+    "turns": 1
+  },
+  "background": "air",
+  "display_unit": "um",
+  "id": "imported-four",
+  "materials": [
+    {
+      "eps_r": 1,
+      "id": "air"
+    },
+    {
+      "eps_r": 4,
+      "id": "nitride"
+    },
+    {
+      "eps_r": 2.1025,
+      "id": "oxide"
+    }
+  ],
+  "nodes": [
+    {
+      "enabled": true,
+      "geometry": {},
+      "id": "bus",
+      "kind": "group",
+      "material": null,
+      "parent": null,
+      "priority": 0,
+      "transform": {
+        "rotation_xyzw": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ],
+        "translation_nm": [
+          0,
+          0,
+          0
+        ]
+      },
+      "visible": true
+    },
+    {
+      "enabled": true,
+      "geometry": {
+        "hi_nm": [
+          2800,
+          1750,
+          400
+        ],
+        "lo_nm": [
+          400,
+          250,
+          200
+        ]
+      },
+      "id": "base",
+      "kind": "box",
+      "material": "oxide",
+      "parent": "bus",
+      "priority": 10,
+      "transform": {
+        "rotation_xyzw": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ],
+        "translation_nm": [
+          0,
+          0,
+          0
+        ]
+      },
+      "visible": true
+    },
+    {
+      "enabled": true,
+      "geometry": {
+        "handedness": "right",
+        "object_index": 0,
+        "path": "box.stl",
+        "sha256": "3752edd1bc7d1a625b068c4d539d86783cb79bd3a4b2f43a70dfac86a380a47b",
+        "unit": "um",
+        "unit_basis": "explicit",
+        "up": "+Z"
+      },
+      "id": "core",
+      "kind": "mesh",
+      "material": "nitride",
+      "parent": "bus",
+      "priority": 20,
+      "transform": {
+        "rotation_xyzw": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ],
+        "translation_nm": [
+          0,
+          0,
+          0
+        ]
+      },
+      "visible": true
+    },
+    {
+      "enabled": true,
+      "geometry": {
+        "hi_nm": [
+          2800,
+          1300,
+          700
+        ],
+        "lo_nm": [
+          400,
+          700,
+          600
+        ]
+      },
+      "id": "cap",
+      "kind": "box",
+      "material": "oxide",
+      "parent": "bus",
+      "priority": 30,
+      "transform": {
+        "rotation_xyzw": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ],
+        "translation_nm": [
+          0,
+          0,
+          0
+        ]
+      },
+      "visible": true
+    },
+    {
+      "enabled": true,
+      "geometry": {
+        "handedness": "right",
+        "object_index": 0,
+        "path": "tube.obj",
+        "sha256": "714a669469d60c59ae5e79f630f69e422bd49202d334d9e3d1a6577fccd39819",
+        "unit": "um",
+        "unit_basis": "explicit",
+        "up": "+Z"
+      },
+      "id": "tube",
+      "kind": "mesh",
+      "material": "nitride",
+      "parent": null,
+      "priority": 40,
+      "transform": {
+        "rotation_xyzw": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ],
+        "translation_nm": [
+          0,
+          0,
+          0
+        ]
+      },
+      "visible": true
+    }
+  ],
+  "note": "Synthetic single-wall test. All dimensions and indices are assumptions.",
+  "physics": {
+    "boundary": {
+      "alpha_hz": 2000000000000,
+      "cpml_cells": [
+        3,
+        3,
+        3
+      ],
+      "order": 3,
+      "target": 1e-9
+    },
+    "grid": {
+      "courant": 0.9,
+      "origin_nm": [
+        0,
+        0,
+        0
+      ],
+      "pitch_nm": [
+        50,
+        50,
+        50
+      ],
+      "shape": [
+        64,
+        40,
+        48
+      ],
+      "x_closure": "legacy",
+      "x_order": 2
+    },
+    "monitors": [
+      {
+        "axis": 0,
+        "frequencies_hz": [
+          193414489032258.06
+        ],
+        "id": "out",
+        "kind": "spectrum",
+        "region": [
+          [
+            50,
+            51,
+            1
+          ],
+          [
+            5,
+            35,
+            1
+          ],
+          [
+            5,
+            43,
+            1
+          ]
+        ]
+      }
+    ],
+    "optimized": false,
+    "schema": "tube-physics/2.0",
+    "source": {
+      "amplitude_v_m": 1,
+      "center_step": 32,
+      "component": "Ey",
+      "frequency_hz": 193414489032258.06,
+      "ijk": [
+        12,
+        19,
+        10
+      ],
+      "kind": "soft_point",
+      "sigma_steps": 8
+    },
+    "steps": 160
+  },
+  "revision": 3,
+  "schema": "tube-scene/2.0"
+}

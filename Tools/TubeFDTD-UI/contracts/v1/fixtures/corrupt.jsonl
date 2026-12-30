@@ -1,0 +1,2 @@
+{"protocol":1,"run_id":"fixture-bad","seq":1,"event":"started","pid":4321}
+{"protocol":1,"run_id":"fixture-bad","seq":3,"event":"progress","steps_done":97}

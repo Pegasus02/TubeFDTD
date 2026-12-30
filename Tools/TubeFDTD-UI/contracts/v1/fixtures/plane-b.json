@@ -1,0 +1,10 @@
+{
+  "schema": "tube-ui/1",
+  "example": "plane_wave",
+  "nx": 40,
+  "ny": 7,
+  "nz": 5,
+  "d_nm": 40,
+  "steps": 64,
+  "monitor_i": 11
+}

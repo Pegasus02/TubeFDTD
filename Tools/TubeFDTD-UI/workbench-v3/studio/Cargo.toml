@@ -1,0 +1,30 @@
+[package]
+name = "tube_studio"
+version = "0.3.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+tube_api = { path = "../api" }
+tube-runner = { path = "../../crates/runner" }
+eframe = { version = "=0.33.3", default-features = false, features = ["glow", "default_fonts", "x11"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["float_roundtrip"] }
+sha2 = "0.10"
+getrandom = "0.3"
+tempfile = "3"
+ab_glyph = "0.2"
+png = "0.17"
+rfd = { version = "0.15", default-features = false, features = ["xdg-portal", "async-std"] }
+
+[features]
+default = []
+fixture = []
+# Test builds only. Never enable in a release intended for distribution.
+backend-audit = []
+optics-audit = []
+
+[[bin]]
+name = "studio-check"
+path = "src/standalone.rs"
+required-features = ["fixture"]

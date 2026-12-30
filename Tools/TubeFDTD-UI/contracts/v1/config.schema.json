@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "TubeFDTD · 周期平面波 v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "example",
+    "nx",
+    "ny",
+    "nz",
+    "d_nm",
+    "steps",
+    "monitor_i"
+  ],
+  "properties": {
+    "schema": {
+      "const": "tube-ui/1"
+    },
+    "example": {
+      "const": "plane_wave"
+    },
+    "nx": {
+      "type": "integer",
+      "minimum": 16,
+      "maximum": 64
+    },
+    "ny": {
+      "type": "integer",
+      "minimum": 3,
+      "maximum": 16
+    },
+    "nz": {
+      "type": "integer",
+      "minimum": 3,
+      "maximum": 16
+    },
+    "d_nm": {
+      "type": "integer",
+      "minimum": 20,
+      "maximum": 100
+    },
+    "steps": {
+      "type": "integer",
+      "minimum": 32,
+      "maximum": 256
+    },
+    "monitor_i": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 62
+    }
+  },
+  "$comment": "另行严格检查无重复键、仅整数词法、monitor_i <= nx - 2。见协议。"
+}

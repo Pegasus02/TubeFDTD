@@ -1,0 +1,57 @@
+{
+  "aabb_nm": [
+    [
+      1000.0,
+      400.0,
+      800.0
+    ],
+    [
+      2200.0,
+      1600.0,
+      2000.0
+    ]
+  ],
+  "id": "solid0",
+  "mesh": "triangles/solid0.obj",
+  "metadata": {
+    "format": "OBJ",
+    "groups": [
+      {
+        "labels": [],
+        "triangles": 1024
+      }
+    ],
+    "handedness": "right",
+    "shell_count": 1,
+    "solid_count": 1,
+    "topology_tolerance_nm": 6.252776074688882e-11,
+    "triangles": 1024,
+    "up": "+Z",
+    "vertices": 512,
+    "volume_nm3": 753679477.6693298
+  },
+  "name": "tube",
+  "object_index": 0,
+  "parent": null,
+  "sha256": "239eef1c07a62b1e87bde57c9e249e803b8927fd27a3af9c855a46a34132645b",
+  "source_unit": "um",
+  "transform": {
+    "rotation_xyzw": [
+      0.0,
+      0.0,
+      0.0,
+      1.0
+    ],
+    "scale": [
+      1.0,
+      1.0,
+      1.0
+    ],
+    "translation_nm": [
+      0.0,
+      0.0,
+      0.0
+    ]
+  },
+  "triangles": 1024
+}

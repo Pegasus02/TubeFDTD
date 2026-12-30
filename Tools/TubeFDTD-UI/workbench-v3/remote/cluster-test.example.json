@@ -1,0 +1,16 @@
+{
+  "host": "cluster.example.invalid",
+  "port": 22,
+  "user": null,
+  "fingerprint": "",
+  "workdir": "TubeFDTD_Workbench_03",
+  "python": ".venvs/tubefdtd/bin/python",
+  "gpu_partition": "gpu-example",
+  "cpu_partition": "gpu-example",
+  "cpu_reserved_gpu": true,
+  "gpu_type": "p100-16g",
+  "account": null,
+  "mem_mib": 2048,
+  "seconds": 300,
+  "cuda_module": "cuda/12.8"
+}

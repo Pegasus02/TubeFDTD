@@ -1,0 +1,239 @@
+{
+  "schema": "tube-scene/2.0",
+  "id": "rot-scale",
+  "revision": 1,
+  "display_unit": "um",
+  "note": "Synthetic 3D geometry check. Dimensions in nm.",
+  "materials": [
+    {
+      "id": "air",
+      "eps_r": 1
+    },
+    {
+      "id": "nitride",
+      "eps_r": 4
+    },
+    {
+      "id": "oxide",
+      "eps_r": 2.1025
+    }
+  ],
+  "background": "air",
+  "nodes": [
+    {
+      "id": "turn",
+      "parent": null,
+      "kind": "group",
+      "geometry": {},
+      "transform": {
+        "translation_nm": [
+          2100,
+          100,
+          0
+        ],
+        "rotation_xyzw": [
+          0,
+          0,
+          0.7071067811865475,
+          0.7071067811865475
+        ],
+        "scale": [
+          1.5,
+          0.75,
+          1.25
+        ]
+      },
+      "material": null,
+      "priority": 10,
+      "visible": true,
+      "enabled": true
+    },
+    {
+      "id": "a",
+      "parent": "turn",
+      "kind": "box",
+      "geometry": {
+        "lo_nm": [
+          300,
+          400,
+          400
+        ],
+        "hi_nm": [
+          700,
+          1200,
+          800
+        ]
+      },
+      "transform": {
+        "translation_nm": [
+          0,
+          0,
+          0
+        ],
+        "rotation_xyzw": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "material": "nitride",
+      "priority": 10,
+      "visible": true,
+      "enabled": true
+    },
+    {
+      "id": "b",
+      "parent": "turn",
+      "kind": "box",
+      "geometry": {
+        "lo_nm": [
+          600,
+          400,
+          400
+        ],
+        "hi_nm": [
+          900,
+          1200,
+          800
+        ]
+      },
+      "transform": {
+        "translation_nm": [
+          0,
+          0,
+          0
+        ],
+        "rotation_xyzw": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "material": "nitride",
+      "priority": 10,
+      "visible": true,
+      "enabled": true
+    },
+    {
+      "id": "joined",
+      "parent": "turn",
+      "kind": "boolean",
+      "geometry": {
+        "op": "union",
+        "operands": [
+          "a",
+          "b"
+        ]
+      },
+      "transform": {
+        "translation_nm": [
+          100,
+          0,
+          0
+        ],
+        "rotation_xyzw": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "material": "nitride",
+      "priority": 10,
+      "visible": true,
+      "enabled": true
+    }
+  ],
+  "physics": {
+    "schema": "tube-physics/2.0",
+    "grid": {
+      "origin_nm": [
+        0,
+        0,
+        0
+      ],
+      "shape": [
+        64,
+        40,
+        48
+      ],
+      "pitch_nm": [
+        50,
+        50,
+        50
+      ],
+      "courant": 0.9,
+      "x_order": 2,
+      "x_closure": "legacy"
+    },
+    "boundary": {
+      "cpml_cells": [
+        3,
+        3,
+        3
+      ],
+      "order": 3,
+      "target": 1e-09,
+      "alpha_hz": 2000000000000
+    },
+    "source": {
+      "kind": "soft_point",
+      "component": "Ey",
+      "ijk": [
+        12,
+        19,
+        10
+      ],
+      "amplitude_v_m": 1,
+      "center_step": 32,
+      "sigma_steps": 8,
+      "frequency_hz": 193414489032258.06
+    },
+    "monitors": [
+      {
+        "id": "out",
+        "kind": "spectrum",
+        "axis": 0,
+        "region": [
+          [
+            50,
+            51,
+            1
+          ],
+          [
+            5,
+            35,
+            1
+          ],
+          [
+            5,
+            43,
+            1
+          ]
+        ],
+        "frequencies_hz": [
+          193414489032258.06
+        ]
+      }
+    ],
+    "steps": 160,
+    "optimized": false
+  }
+}

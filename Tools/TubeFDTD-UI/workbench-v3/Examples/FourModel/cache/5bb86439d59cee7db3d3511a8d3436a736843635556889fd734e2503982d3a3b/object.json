@@ -1,0 +1,52 @@
+{
+  "aabb_nm": [
+    [
+      400.0,
+      700.0,
+      400.0
+    ],
+    [
+      2800.0,
+      1300.0,
+      600.0
+    ]
+  ],
+  "id": "solid0",
+  "mesh": "triangles/solid0.obj",
+  "metadata": {
+    "format": "STL ASCII",
+    "handedness": "right",
+    "shell_count": 1,
+    "solid_count": 1,
+    "topology_tolerance_nm": 7.958078640513122e-11,
+    "triangles": 12,
+    "unspecified_normals": 0,
+    "up": "+Z",
+    "vertices": 8,
+    "volume_nm3": 288000000.0
+  },
+  "name": "core",
+  "object_index": 0,
+  "parent": null,
+  "sha256": "551a23ae272975266d25591ac9552e3481a5a8ae5f3565fd740d581e76110595",
+  "source_unit": "um",
+  "transform": {
+    "rotation_xyzw": [
+      0.0,
+      0.0,
+      0.0,
+      1.0
+    ],
+    "scale": [
+      1.0,
+      1.0,
+      1.0
+    ],
+    "translation_nm": [
+      0.0,
+      0.0,
+      0.0
+    ]
+  },
+  "triangles": 12
+}

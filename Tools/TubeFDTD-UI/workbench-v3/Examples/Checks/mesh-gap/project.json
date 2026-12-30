@@ -1,0 +1,171 @@
+{
+  "background": "air",
+  "display_unit": "um",
+  "id": "mesh-gap",
+  "materials": [
+    {
+      "eps_r": 1,
+      "id": "air"
+    },
+    {
+      "eps_r": 4,
+      "id": "nitride"
+    },
+    {
+      "eps_r": 2.1025,
+      "id": "oxide"
+    }
+  ],
+  "nodes": [
+    {
+      "enabled": true,
+      "geometry": {
+        "handedness": "right",
+        "object_index": 0,
+        "path": "box.stl",
+        "sha256": "3752edd1bc7d1a625b068c4d539d86783cb79bd3a4b2f43a70dfac86a380a47b",
+        "unit": "um",
+        "unit_basis": "explicit",
+        "up": "+Z"
+      },
+      "id": "lower",
+      "kind": "mesh",
+      "material": "nitride",
+      "parent": null,
+      "priority": 20,
+      "transform": {
+        "rotation_xyzw": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ],
+        "translation_nm": [
+          0,
+          0,
+          10
+        ]
+      },
+      "visible": true
+    },
+    {
+      "enabled": true,
+      "geometry": {
+        "handedness": "right",
+        "object_index": 0,
+        "path": "box.stl",
+        "sha256": "3752edd1bc7d1a625b068c4d539d86783cb79bd3a4b2f43a70dfac86a380a47b",
+        "unit": "um",
+        "unit_basis": "explicit",
+        "up": "+Z"
+      },
+      "id": "upper",
+      "kind": "mesh",
+      "material": "nitride",
+      "parent": null,
+      "priority": 20,
+      "transform": {
+        "rotation_xyzw": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ],
+        "translation_nm": [
+          0,
+          0,
+          215
+        ]
+      },
+      "visible": true
+    }
+  ],
+  "note": "Two stacked copies of an imported 200 nm thick STL; 5 nm gap at z=610..615 nm.",
+  "physics": {
+    "boundary": {
+      "alpha_hz": 2000000000000,
+      "cpml_cells": [
+        3,
+        3,
+        3
+      ],
+      "order": 3,
+      "target": 1e-09
+    },
+    "grid": {
+      "courant": 0.9,
+      "origin_nm": [
+        0,
+        0,
+        0
+      ],
+      "pitch_nm": [
+        50,
+        50,
+        50
+      ],
+      "shape": [
+        64,
+        40,
+        48
+      ],
+      "x_closure": "legacy",
+      "x_order": 2
+    },
+    "monitors": [
+      {
+        "axis": 0,
+        "frequencies_hz": [
+          193414489032258.06
+        ],
+        "id": "out",
+        "kind": "spectrum",
+        "region": [
+          [
+            50,
+            51,
+            1
+          ],
+          [
+            5,
+            35,
+            1
+          ],
+          [
+            5,
+            43,
+            1
+          ]
+        ]
+      }
+    ],
+    "optimized": false,
+    "schema": "tube-physics/2.0",
+    "source": {
+      "amplitude_v_m": 1,
+      "center_step": 32,
+      "component": "Ey",
+      "frequency_hz": 193414489032258.06,
+      "ijk": [
+        12,
+        19,
+        10
+      ],
+      "kind": "soft_point",
+      "sigma_steps": 8
+    },
+    "steps": 160
+  },
+  "revision": 3,
+  "schema": "tube-scene/2.0"
+}

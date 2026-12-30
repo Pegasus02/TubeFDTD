@@ -1,0 +1,105 @@
+{
+  "fixture_only": true,
+  "description": "Inert protocol samples. No connection, allocation, solver or real result.",
+  "command": {
+    "v": 2,
+    "id": "case001",
+    "op": "preflight",
+    "body": {
+      "project": "imported.json",
+      "target": {
+        "engine": "remote.gpu",
+        "device_index": 0,
+        "precision": "fp32",
+        "profile": "cluster-test"
+      }
+    }
+  },
+  "events": [
+    {
+      "v": 2,
+      "id": "case001",
+      "seq": 1,
+      "run_id": null,
+      "type": "capabilities",
+      "body": {
+        "engine": "remote.gpu",
+        "available": false,
+        "reason": "SSH_AUTH",
+        "precision": [
+          "fp32"
+        ],
+        "devices": []
+      }
+    },
+    {
+      "v": 2,
+      "id": "case001",
+      "seq": 2,
+      "run_id": null,
+      "type": "error",
+      "body": {
+        "code": "SSH_AUTH",
+        "message": "演示连接缺少独立 SSH 认证",
+        "field": "target.profile",
+        "retryable": true,
+        "hint": "检查系统 SSH 配置和主机指纹"
+      }
+    }
+  ],
+  "transport_cases": [
+    "lost_ack",
+    "network_lost",
+    "partial_download",
+    "wrong_owner",
+    "cancel_ack",
+    "bad_hash",
+    "nonzero_exit",
+    "stale_preflight",
+    "device_unavailable"
+  ],
+  "expected_files": [
+    [
+      "e.bin",
+      "<f4",
+      [
+        3,
+        64,
+        40,
+        48
+      ]
+    ],
+    [
+      "z0h.bin",
+      "<f4",
+      [
+        3,
+        64,
+        40,
+        48
+      ]
+    ],
+    [
+      "out.e.bin",
+      "<c16",
+      [
+        1,
+        3,
+        1,
+        30,
+        38
+      ]
+    ],
+    [
+      "out.h.bin",
+      "<c16",
+      [
+        1,
+        3,
+        1,
+        30,
+        38
+      ]
+    ]
+  ]
+}

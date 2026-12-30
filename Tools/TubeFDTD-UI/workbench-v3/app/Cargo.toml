@@ -1,0 +1,22 @@
+[package]
+name = "tube-studio-app"
+version = "0.3.0"
+edition = "2021"
+publish = false
+
+[features]
+optics-audit = ["tube_studio/optics-audit"]
+
+[[bin]]
+name = "TubeFDTD"
+path = "src/main.rs"
+
+[dependencies]
+tube_api = { path = "../api" }
+tube_remote = { path = "../remote" }
+tube_studio = { path = "../studio" }
+serde_json = { version = "1", features = ["float_roundtrip"] }
+serde = { version = "1", features = ["derive"] }
+sha2 = "0.10"
+tempfile = "3"
+rfd = { version = "0.15", default-features = false, features = ["xdg-portal", "async-std"] }

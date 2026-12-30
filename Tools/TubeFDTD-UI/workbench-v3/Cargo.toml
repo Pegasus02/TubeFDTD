@@ -1,0 +1,8 @@
+[workspace]
+members = ["api", "app", "remote", "studio"]
+resolver = "2"
+default-members = ["app"]
+[profile.release]
+strip = "debuginfo"
+[profile.dev]
+debug = 0

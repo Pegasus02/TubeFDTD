@@ -1,0 +1,29 @@
+{
+  "files": {
+    "cad.py": "dacab30b6765881ce4cb30a50f7dd7dc82e14a69a61e33a008ce0fa37071606a",
+    "cad_requirements.txt": "26521da81123aca72254584fd5adbca9562297ac8ddf403daffa0a10c239c60a",
+    "common.py": "616a803b35f4a5f94a4fb2a70518d517b81f10b4ef05ff68012da011c776bf81",
+    "convert.py": "9ac0db022fea0b407d9c5057b7f10edbfcc0da42562ea736fdad39a86e71b7d4",
+    "devices.py": "07c30eeba249fa86ef7ccafe4f2e19f5c33738bda2fe7ce41e901d89dc33f99b",
+    "engine.py": "1ae70cf2e4370c91cfc2f2a24b32147da5a648fef93554d9949e86b5100ddbde",
+    "mesh.py": "fe7be2b69683a760185d9a6d1a0109a6c1d43714031dc7d7583e9872ad671f10",
+    "optics.py": "401103f2b04ae3795140978b8de42e03764a1e1ab5a4db92f36961e8511df5cc",
+    "optics_fields.json": "fb65c5f0345e10cdbd99fdee63d9bfe3fef616ff7535f71ded01656dd186c063",
+    "raster.py": "ba1606d51f376775108b5599fc8e03a095c81b74db50662d32fe1cfa7680a244",
+    "src/tube_fdtd/__init__.py": "20d1ea47ffb95411fce36a364fb9c0db6a0ab311861fa3daa517e8ff6c235e3c",
+    "src/tube_fdtd/core.py": "9864eb2ed2895691cd6c6963b283d606e00312b1f31e00ff105b0e32f24be117",
+    "src/tube_fdtd/cuda.py": "5e36791ce51e2c0dce936db296aa27285d501801c7ef7d31377ef69b8c1cfeb4",
+    "src/tube_fdtd/monitors.py": "2ee6bb53818161fedb905ade20c714cf93a23fe2129558e467a30c338057aa9f",
+    "src/tube_fdtd/pml.py": "f7533202df8ebfc00c6462ab8d9fda413ba9379429e839de0714f8fd644ef997",
+    "src/tube_fdtd/probe.py": "b4ec6eba1f217acfdc994a1767a5fda8f744883a64b7acced52ecabf69483e73",
+    "src/tube_fdtd/yee.cu": "bae24cf4b69a6fe30da2d13ea581d21cd462907ddfdf2a5c64d7a43299c582a2",
+    "worker.py": "5a4f261c72067bd6cd07cd7dd80b0895ac16c45cca2ca4d96b89159f8e9d2df6"
+  },
+  "kernel_commit": "d0159fb6ce5824fdf5510d803454feb290904187",
+  "local_only": [
+    "mesh.py",
+    "cad.py",
+    "cad_requirements.txt"
+  ],
+  "schema": "tube-adapter/2.0"
+}

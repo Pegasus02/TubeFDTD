@@ -1,0 +1,110 @@
+{
+  "protocol": 1,
+  "run_id": "<run_id>",
+  "config": {
+    "schema": "tube-ui/1",
+    "example": "plane_wave",
+    "nx": 32,
+    "ny": 6,
+    "nz": 4,
+    "d_nm": 50,
+    "steps": 96,
+    "monitor_i": 8
+  },
+  "backend": "numpy",
+  "precision": "float64",
+  "steps_done": 96,
+  "first_step": 1,
+  "sample_count": 96,
+  "dt_s": "<number>",
+  "frequency_hz": "<number>",
+  "flux_w_s2": "<number>",
+  "max_error_v_m": "<number>",
+  "example_pass": "<boolean>",
+  "arrays": [
+    {
+      "file": "e.bin",
+      "dtype": "f64le",
+      "order": "C",
+      "axes": [
+        "c",
+        "x",
+        "y",
+        "z"
+      ],
+      "shape": [
+        3,
+        32,
+        6,
+        4
+      ],
+      "unit": "V/m",
+      "bytes": 18432,
+      "sha256": "<64 lowercase hex>"
+    },
+    {
+      "file": "z0h.bin",
+      "dtype": "f64le",
+      "order": "C",
+      "axes": [
+        "c",
+        "x",
+        "y",
+        "z"
+      ],
+      "shape": [
+        3,
+        32,
+        6,
+        4
+      ],
+      "unit": "V/m",
+      "bytes": 18432,
+      "sha256": "<64 lowercase hex>"
+    },
+    {
+      "file": "spectrum_e.bin",
+      "dtype": "c128le",
+      "order": "C",
+      "axes": [
+        "f",
+        "c",
+        "x",
+        "y",
+        "z"
+      ],
+      "shape": [
+        1,
+        3,
+        1,
+        5,
+        3
+      ],
+      "unit": "V·s/m",
+      "bytes": 720,
+      "sha256": "<64 lowercase hex>"
+    },
+    {
+      "file": "spectrum_h.bin",
+      "dtype": "c128le",
+      "order": "C",
+      "axes": [
+        "f",
+        "c",
+        "x",
+        "y",
+        "z"
+      ],
+      "shape": [
+        1,
+        3,
+        1,
+        5,
+        3
+      ],
+      "unit": "A·s/m",
+      "bytes": 720,
+      "sha256": "<64 lowercase hex>"
+    }
+  ]
+}

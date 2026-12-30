@@ -1,0 +1,7 @@
+# CPython 3.11 x64 / Windows. Keep CAD in the separate cad-v2 directory.
+cupy-cuda12x==13.6.0
+fastrlock==0.8.3
+numpy==1.26.4
+nvidia-cuda-nvcc-cu12==12.8.93
+nvidia-cuda-nvrtc-cu12==12.8.93
+nvidia-cuda-runtime-cu12==12.8.90
