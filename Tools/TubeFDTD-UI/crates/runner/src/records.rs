@@ -528,7 +528,10 @@ pub fn open(paths: &Paths, id: &str) -> Result<Snapshot, Fault> {
 
 /// Open an explicitly selected legacy run using the original history checks.
 pub fn reopen_directory(dir: &Path) -> Result<Snapshot, Fault> {
-    let id = dir.file_name().and_then(|v| v.to_str()).filter(|s| safe_id(s))
+    let id = dir
+        .file_name()
+        .and_then(|v| v.to_str())
+        .filter(|s| safe_id(s))
         .ok_or_else(|| fault("PATH", "任务编号无效"))?;
     let (run, status) = read_status(dir, id)?;
     reopen(dir, &run, &status)

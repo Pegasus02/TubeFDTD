@@ -1,0 +1,6 @@
+{
+  "profile": "cluster-test",
+  "manager": "ring/manager.py",
+  "ed25519_key": "",
+  "preset_sha256": ""
+}

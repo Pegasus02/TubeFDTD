@@ -6,7 +6,9 @@ use std::{
     sync::mpsc,
 };
 pub fn start() -> Result<()> {
-    let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(4)
+    let workspace = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .ancestors()
+        .nth(4)
         .ok_or("源代码目录无效")?;
     let root = application_data()?.join("EditorTest");
     std::fs::create_dir_all(&root).map_err(io)?;

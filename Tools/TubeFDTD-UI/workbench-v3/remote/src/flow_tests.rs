@@ -12,8 +12,27 @@ fn profile() -> Profile {
 fn sample_requires_a_trusted_fingerprint_before_use() {
     let unconfigured: Profile =
         serde_json::from_slice(include_bytes!("../cluster-test.example.json")).unwrap();
-    assert!(unconfigured.validate().unwrap_err().starts_with("HOST_KEY:"));
+    assert!(unconfigured
+        .validate()
+        .unwrap_err()
+        .starts_with("HOST_KEY:"));
     profile().validate().unwrap();
+}
+
+#[test]
+fn windows_profile_keeps_explicit_identity_and_does_not_reserve_a_cpu_card() {
+    let mut data: Value =
+        serde_json::from_slice(include_bytes!("../../backend/windows/windows.example.json"))
+            .unwrap();
+    let default: Profile = serde_json::from_value(data.clone()).unwrap();
+    assert!(default.validate().unwrap_err().starts_with("HOST_KEY:"));
+    data["fingerprint"] = json!(format!("SHA256:{}", "0".repeat(43)));
+    data["user"] = json!("operator");
+    let profile: Profile = serde_json::from_value(data).unwrap();
+    profile.validate().unwrap();
+    let opts = profile.options(&target_cpu());
+    assert_eq!(opts["partition"], "windows-local");
+    assert_eq!(opts["reserved_gpu"], false);
 }
 
 fn response() -> (Response, mpsc::Receiver<String>) {

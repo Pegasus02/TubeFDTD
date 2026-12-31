@@ -10,17 +10,17 @@
 
 2. 在工作台首页选「导入 FDTD 光学工程」，或拖入 [glass.json](Examples/Optics/glass.json)。在「源对象」核对 FDTD、glass、drive、out。兼容报告应有八项近似及一条材料说明。只有逐项接受后才能准备求解。若要稍后决定，先打开草稿。勾选只代表同意采用所列计算方法。
 
-3. 先用原尺寸检查网格。长方体折射率为 1.5，X 方向 400 nm，Y 与 Z 各 1000 nm。内部域 2400 × 1600 × 1600 nm，50 nm 等距，外附六面各 8 层 CPML，总格数 64 × 48 × 48。选择本机 CPU FP64，预检通过后启动。结果页切到频谱，选择 out 和第 3 个频点。导出 PNG、复场和通量 CSV、参数与摘要，保留整个输出目录。
+3. 先用原尺寸检查网格。长方体折射率为 1.5，X 方向 400 nm，Y 与 Z 各 1000 nm。内部域 2400 × 1600 × 1600 nm，50 nm 等距，外附六面各 8 层 CPML，总格数 64 × 48 × 48。选择本机 CPU FP64，预检通过后启动。结果页切到频谱，选择 out 和第 3 个频点。默认导出原尺寸 `slice.png`、`slice.csv` 和按监视器序号列出的 `flux.csv`。勾选「详细导出（含配置）」可另存带标注的 `field.png`、`field.csv`、按任务与监视器标识列出的 `flux.csv` 和独立的 `config.json`。保留整个输出目录。配置可能包含原模型，分享前请核对授权和内容。
 
 4. 在模型树选 glass，把「尺寸」第一个数值改为 500，按回车，另存为新的 .tubeproj，再移到另一个目录重开。形心应保持不变。重新检查网格、预检、求解。相对介电常数 2.25 的电边从 9600 条变为 12000 条，中心频率 195.243 THz 处的 +X 原始面通量约从 4.96998 × 10⁻⁴⁵ 增至 5.89031 × 10⁻⁴⁵ W·s²。这只验证本例固定 40 fs 时窗下的厚度响应，延至 80 fs 时个别频点变化达 23.18%。先检查时窗、网格与边界收敛，再作器件判断。
 
-5. 远端需要已授权的系统 SSH 账户、核验过的主机指纹、同版后端和空闲配额。按 Ctrl+4 配对，检查队列和资源后选择引擎。点击提交会传输数值输入，其中含导出 JSON 原文、编辑参数和近似确认。仅可提交有权发送的脱敏模型。Slurm 受理后，关闭或断开前端不会终止任务。任一配对端可刷新、接入、收取或明确取消。修改参数后另开任务。详见远端指南。
+5. 远端需要已授权的系统 SSH 账户、核验过的主机指纹、同版后端和空闲配额。按 Ctrl+4 配对，检查队列和资源后选择引擎。点击提交会传输数值输入，其中含导出 JSON 原文、编辑参数和近似确认。仅可提交有权发送的脱敏模型。普通后端受理后，关闭或断开前端不会终止任务。任一配对端可刷新、接入、收取或明确取消。修改参数后另开任务。详见[远端指南](remote/README.md)。大规模页只接受站点预装的固定预设，不能提交导入的光学工程。
 
 ## 如何判断兼容
 
 | 情况 | 本版行为 |
 |---|---|
-| [glass.json](Examples/Optics/glass.json) | 源端真实导出，三维常数玻璃、+Y 标准电偶极、轴向场和功率监视面。建议以 CPU FP64 为准。400 nm 原例 CPU FP32 有 65 个 Z₀H 点超限。此前 Windows 500 nm GPU FP32 有 56 个 Z₀H 分量超限，最差切面相对 L₂ 为 1.41449 × 10⁻³，未通过精度验收，仅供诊断。 |
+| [glass.json](Examples/Optics/glass.json) | 源端真实导出，三维常数玻璃、+Y 标准电偶极、轴向场和功率监视面。以 CPU FP64 为参考。400 和 500 nm 两例在本次 Windows 复测中，CPU FP32 各有 65 和 54 点超限，单卡 FP32 各有 55 和 56 点超限，集中在末步 Z₀H。五频通量通过，四组 FP32 均未通过逐点判据，仅供诊断。此前 Windows 500 nm GPU FP32 最差切面相对 L₂ 为 1.41449 × 10⁻³。 |
 | [weak.json](Examples/Optics/weak.json) | 另一个真实导出件，幅度为原例的 0.001 倍，80 fs。用于 P100 FP32 诊断。五频通量对 FP64 最大相对误差 1.09 × 10⁻⁷ 以内。末步场接近零，纯相对误差较大，未验收 FP32 全场精度。 |
 | [hierarchy.json](Examples/Optics/hierarchy.json) | 旋转的分组、禁用实体、端口及依赖材料库的实例。只能核对对象与阻断项，不能直接提交。库材料只留名称，不携带库数据。 |
 | 可映射实体 | 启用的矩形块、圆柱、完整圆环及静态布局组、结构组。常数、各向同性、无损、非磁性，n ≥ 1。仅单个零相位、单轴标准电偶极，三维等距网格，Courant 0.9，六面同参等层 PML。支持轴向二维频域面，标准矩形窗，完整 E/H 和积分功率。 |
@@ -36,13 +36,22 @@ v261 导出件会记录网格顺序和覆盖开关。实测两份工程除文件
 
 ## 命令行与结果回读
 
-在工作台资源根运行，python 指向已安装 NumPy 的本机解释器。第一行不求解，列出对象数、源文件摘要、逐项影响和未确认 ID。inspect 返回完整对象和初始场景，阻断时 scene 为空。check 对阻断返回 3，对文件或执行错误返回 2。下面两行另存并求解的示例仅用于已逐项阅读且接受 glass.json 所有近似的情况。请使用新的输出名。
+在工作台资源根运行，python 指向已安装 NumPy 的本机解释器。第一行不求解，列出对象数、源文件摘要、逐项影响和未确认 ID。inspect 返回完整对象和初始场景，阻断时 scene 为空。check 对阻断返回 3，对文件或执行错误返回 2。只在逐项阅读并接受 glass.json 的全部近似后，才运行另存和求解命令。
+
+先创建 Git 已忽略的 `runs/` 父目录，工程和结果都写入其中。结果内的 `bundle/input.json` 包含完整模型，仅排除工程文件仍可能泄露原文。也可选用仓库外的专用目录。重复运行时请更换工程名和结果目录名，保留已有输出。
 
 ```text
 python -I -B -X utf8 local/optics.py check "Examples/Optics/glass.json"
-python -I -B -X utf8 local/optics.py save "Examples/Optics/glass.json" --box o2:x:500 --out "玻璃 500.tubeproj" --accept o1.mesh --accept o1.pml --accept o1.time --accept o3.local --accept o3.position --accept o3.pulse --accept o4.plane --accept o4.dft
-python -I -B -X utf8 local/optics.py solve "玻璃 500.tubeproj" --out "结果 500" --engine local.cpu --precision fp64
+python -I -B -c "from pathlib import Path; Path('runs').mkdir(exist_ok=True)"
+python -I -B -X utf8 local/optics.py save "Examples/Optics/glass.json" --box o2:x:500 --out "runs/玻璃 500.tubeproj" --accept o1.mesh --accept o1.pml --accept o1.time --accept o3.local --accept o3.position --accept o3.pulse --accept o4.plane --accept o4.dft
+python -I -B -X utf8 local/optics.py solve "runs/玻璃 500.tubeproj" --out "runs/结果 500" --engine local.cpu --precision fp64
 ```
+
+导入时，对象名若包含不支持的字符、首字符不是 ASCII 字母、超过 63 个字符、属于保留名或与已用名称仅大小写不同，会改用 `plane_` 加对象编号生成唯一 ID。请核对导入后的监视面 ID。
+
+最终监视面 ID 须以 ASCII 字母开头，只含 ASCII 字母、数字、下划线和连字符，长度 1–64，忽略大小写后不可重复。计算前会拒绝 AUX、CON、PRN、NUL、COM1–9 和 LPT1–9。本机保留 COM0 和 LPT0 的普通文件兼容，仍须通过运行环境预检。远端 v1 禁止这两个名称，提交前请在源模型中改名并重新导入。历史结果按原名核验输入、数组位置、长度和摘要，请勿改名。
+
+场图默认按物理比例显示。极细长的切面可以勾选“放大短轴预览”以便悬停取样。放大时两轴显示比例不同，请按坐标刻度读数。纹理受设备上限约束时，界面会标注预览尺寸。探针和导出仍使用原始网格。
 
 prepare 只准备数值包。solve 先准备与预检，再核对任务退出、结果清单和每个数组的摘要。结果目录内保留 model.tubeproj、bundle/input.json、bundle/eps.bin、preview.json、切片、预检与推进日志、result.json 和数值数组。桌面求解另有历史和导出操作。源端历史场与自研结果完全分开。旧的原生 CAD、参数化建模和历史结果读取继续可用。
 

@@ -157,6 +157,7 @@ pub fn phase(s: &str) -> &str {
 pub struct Prepared {
     pub grid: Grid,
     pub meta: Value,
+    pub(crate) assets_sha256: Value,
     pub project: String,
 }
 fn rel_file<'a>(v: &'a Value, key: &str) -> Result<&'a str> {
@@ -218,8 +219,11 @@ impl Prepared {
                 check(sha(&bytes) == digest, "材料切片摘要不一致")?;
             }
             *out = bytes
-                .chunks_exact(4)
-                .map(|c| u32::from_le_bytes(c.try_into().unwrap()))
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .copied()
+                .map(u32::from_le_bytes)
                 .collect();
             check(
                 out.iter().all(|i| (*i as usize) < eps.len()),
@@ -232,7 +236,7 @@ impl Prepared {
         } else {
             &dir
         };
-        let input = parse(&file_hash(
+        let mut input = parse(&file_hash(
             &inside(dir, "input.json")?,
             text(&b["input_sha256"])?,
         )?)?;
@@ -247,8 +251,8 @@ impl Prepared {
             data[1..]
                 .iter()
                 .flatten()
-                .zip(raw.chunks_exact(4))
-                .all(|(i, f)| eps[*i as usize].to_le_bytes() == f),
+                .zip(raw.as_chunks::<4>().0)
+                .all(|(i, f)| eps[*i as usize].to_le_bytes() == *f),
             "预览的电边材料与 eps.bin 不一致，请重新生成",
         )?;
         Ok(Self {
@@ -258,6 +262,9 @@ impl Prepared {
                 data,
             },
             meta: b.clone(),
+            // Retain the authenticated input map without copying it or
+            // re-reading the bundle each time the desktop draws a frame.
+            assets_sha256: input["assets_sha256"].take(),
             project: project.to_owned(),
         })
     }

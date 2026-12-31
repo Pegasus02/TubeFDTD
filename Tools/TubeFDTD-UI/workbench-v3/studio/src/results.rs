@@ -6,6 +6,7 @@ use std::{path::Path, time::SystemTime};
 
 mod files;
 mod publish;
+mod sampling;
 #[cfg(test)]
 mod tests;
 
@@ -94,110 +95,40 @@ struct Slice {
     time: Option<f64>,
     freq: Option<f64>,
 }
-fn offset(component: usize, axis: usize, spectral: bool) -> f64 {
-    if spectral || (component < 3) == (axis == component % 3) {
-        0.5
-    } else {
-        0.0
-    }
-}
 
-impl Selection {
-    fn slice(self, data: &Frame) -> Slice {
-        let mon = &data.monitors[self.monitor];
-        let (normal, shape, base, field) = if self.spectral {
-            (mon.axis, mon.shape, mon.start, &mon.field)
-        } else {
-            (self.normal, data.n, [0; 3], &data.field)
-        };
-        let magnetic = self.component >= 3;
-        let [u, v] = UV[normal];
-        let size = [shape[u], shape[v]];
-        let mut points = Vec::with_capacity(size[0] * size[1]);
-        let mut peak = 0.0f64;
-        let mut local = [0; 3];
-        if !self.spectral {
-            local[normal] = self.layer;
+impl Slice {
+    // Samples are stored bottom-up. Textures and raw PNGs both start at the top.
+    fn pixels(&self) -> impl Iterator<Item = Color32> + '_ {
+        self.points
+            .chunks_exact(self.size[0])
+            .rev()
+            .flatten()
+            .map(|p| color(p.value, self.limits))
+    }
+
+    // Only the GPU preview is bounded. Keep the original samples for probes and files.
+    fn preview(&self, limit: usize) -> egui::ColorImage {
+        let size = self.size.map(|n| n.min(limit));
+        if size == self.size {
+            return egui::ColorImage::new(size, self.pixels().collect());
         }
-        let values = &field[usize::from(magnetic)];
-        let a = self.component % 3;
-        let c = if self.spectral { self.freq * 3 + a } else { a };
-        for y in 0..size[1] {
-            local[v] = y;
+        let source = |i: usize, from: usize, to: usize| {
+            if to == 1 {
+                from / 2
+            } else {
+                (i * (from - 1) + (to - 1) / 2) / (to - 1)
+            }
+        };
+        let [width, height] = self.size;
+        let mut pixels = Vec::with_capacity(size[0] * size[1]);
+        for y in (0..size[1]).rev() {
+            let start = source(y, height, size[1]) * width;
             for x in 0..size[0] {
-                local[u] = x;
-                let at = (0..3).fold(c, |n, i| n * shape[i] + local[i]);
-                let ijk = std::array::from_fn(|i| local[i] + base[i]);
-                let xyz = std::array::from_fn(|i| {
-                    data.origin[i]
-                        + data.pitch[i] * (ijk[i] as f64 + offset(self.component, i, self.spectral))
-                });
-                let (re, im, value) = if self.spectral {
-                    let (r, j) = (values[at * 2], values[at * 2 + 1]);
-                    let value = match self.projection {
-                        0 => Some(r.hypot(j)),
-                        1 => Some(r),
-                        2 => Some(j),
-                        _ if r == 0. && j == 0. => None,
-                        _ => Some(j.atan2(r)),
-                    };
-                    (r, Some(j), value)
-                } else {
-                    let r = if (3..6).contains(&self.component) {
-                        values[at] / Z0
-                    } else {
-                        values[at]
-                    };
-                    (r, None, Some(r))
-                };
-                peak = peak.max(value.unwrap_or(0.).abs());
-                points.push(Point {
-                    ijk,
-                    xyz,
-                    re,
-                    im,
-                    value,
-                });
+                let point = &self.points[start + source(x, width, size[0])];
+                pixels.push(color(point.value, self.limits));
             }
         }
-        let unit = match (self.spectral, self.component) {
-            (true, 0..=2) => "V·s/m",
-            (true, _) => "A·s/m",
-            (false, 3..=5) => "A/m",
-            (false, _) => "V/m",
-        };
-        let bound = peak * 10f64.powi(-(self.range as i32));
-        let limits = match (self.spectral, self.projection) {
-            (true, 0) => [0., bound],
-            (true, 3) => [-std::f64::consts::PI, std::f64::consts::PI],
-            _ => [-bound, bound],
-        };
-        let saturated = if self.range == 0 {
-            0
-        } else {
-            points
-                .iter()
-                .filter(|p| p.value.is_some_and(|v| v.abs() > limits[1]))
-                .count()
-        };
-        Slice {
-            size,
-            spacing: [data.pitch[u], data.pitch[v]],
-            normal,
-            points,
-            component: COMPONENTS[self.component],
-            unit,
-            display_unit: if self.spectral && self.projection == 3 {
-                "rad"
-            } else {
-                unit
-            },
-            limits,
-            saturated,
-            time: (!self.spectral)
-                .then_some((data.steps as f64 - if magnetic { 0.5 } else { 0. }) * data.dt),
-            freq: self.spectral.then(|| mon.hz[self.freq]),
-        }
+        egui::ColorImage::new(size, pixels)
     }
 }
 
@@ -207,6 +138,8 @@ pub struct Results {
     view: Selection,
     probe: [usize; 2],
     pinned: bool,
+    expand_short_axis: bool,
+    detailed_export: bool,
     notice: String,
     cached: Option<(Selection, Slice, egui::TextureHandle)>,
 }
@@ -230,7 +163,9 @@ impl Results {
         self.frame = Some(frame);
     }
     pub fn can_copy(&self) -> bool {
-        self.frame.as_ref().is_some_and(|f| f.config["schema"] != "tube-input/2.0")
+        self.frame
+            .as_ref()
+            .is_some_and(|f| f.config["schema"] != "tube-input/2.0")
     }
     pub fn open_run(&mut self, manifest: &Path, run_id: &str) -> Result<(), String> {
         self.open(manifest)?;
@@ -249,8 +184,23 @@ impl Results {
             .is_some_and(|f| f.legacy_check.is_some())
     }
     pub fn export(&self, dir: &Path) -> Result<(), String> {
+        self.export_as(dir, publish::Format::Slice)
+    }
+    pub fn export_detailed(&self, dir: &Path) -> Result<(), String> {
+        self.export_as(dir, publish::Format::Detailed)
+    }
+    fn export_as(&self, dir: &Path, format: publish::Format) -> Result<(), String> {
         let data = self.frame.as_ref().ok_or("请先选择结果")?;
-        publish::write(dir, data, self.view, &self.view.slice(data))
+        // Reuse the displayed plane unless the selection changed before repaint.
+        let fresh;
+        let slice = match &self.cached {
+            Some((view, slice, _)) if *view == self.view => slice,
+            _ => {
+                fresh = self.view.slice(data);
+                &fresh
+            }
+        };
+        publish::write(dir, data, self.view, slice, format)
     }
 
     pub fn show(&mut self, ui: &mut Ui) -> Result<(), String> {
@@ -320,23 +270,15 @@ impl Results {
             self.notice.clear();
         }
         // Sampling and texture upload are independent of mouse movement and window size.
-        if self
-            .cached
-            .as_ref()
-            .is_none_or(|(view, _, _)| *view != self.view)
-        {
+        let limit = ui.input(|input| input.max_texture_side).max(1);
+        if self.cached.as_ref().is_none_or(|(view, slice, texture)| {
+            *view != self.view || texture.size() != slice.size.map(|n| n.min(limit))
+        }) {
             self.cached = None;
             let slice = self.view.slice(data);
-            let pixels = slice
-                .points
-                .chunks_exact(slice.size[0])
-                .rev()
-                .flatten()
-                .map(|sample| color(sample.value, slice.limits))
-                .collect();
             let texture = ui.ctx().load_texture(
                 "result-slice",
-                egui::ColorImage::new(slice.size, pixels),
+                slice.preview(limit),
                 egui::TextureOptions::NEAREST,
             );
             self.cached = Some((self.view, slice, texture));
@@ -384,13 +326,14 @@ impl Results {
                 MUTED,
             );
         }
-        paint(
+        let thin = paint(
             &mut center,
             plot,
             slice,
             texture.id(),
             &mut self.probe,
             &mut self.pinned,
+            self.expand_short_axis,
         );
         let mut side = ui.new_child(child(sidebar.shrink(gap)));
         side.spacing_mut().item_spacing = vec2(6., if compact { 5. } else { 10. });
@@ -402,6 +345,17 @@ impl Results {
                 let mon = &data.monitors[self.view.monitor];
                 let f = self.view.freq;
                 ui.label(RichText::new("只读快照").size(18.).strong().color(INK));
+                if thin {
+                    ui.checkbox(&mut self.expand_short_axis, "放大短轴预览");
+                    ui.label("仅改变显示比例，坐标和导出保持原网格。");
+                }
+                if texture.size() != slice.size {
+                    let [w, h] = texture.size();
+                    ui.colored_label(
+                        crate::theme::AMBER,
+                        format!("预览已降采样为 {w} × {h}，探针和导出保留原网格。"),
+                    );
+                }
                 ui.label(
                     RichText::new(if data.legacy_check.is_some() {
                         "旧版真空平面波"
@@ -474,6 +428,13 @@ impl Results {
                         );
                     }
                 }
+                if ui
+                    .checkbox(&mut self.detailed_export, "详细导出（含配置）")
+                    .on_hover_text("输出带坐标的 field.png、field.csv、按任务和监视器标识的 flux.csv 及配置快照。默认导出原尺寸 slice 和按监视器序号的通量表。")
+                    .changed()
+                {
+                    self.notice.clear();
+                }
                 let save = ui
                     .add_sized(
                         [ui.available_width(), 32.],
@@ -535,7 +496,11 @@ impl Results {
                     .unwrap_or_default()
                     .as_millis();
                 let path = parent.join(format!("TubeFDTD_{stamp}"));
-                self.export(&path)?;
+                if self.detailed_export {
+                    self.export_detailed(&path)?;
+                } else {
+                    self.export(&path)?;
+                }
                 self.notice = format!("已保存到 {}", path.display());
             }
         }
@@ -649,6 +614,20 @@ fn color(value: Option<f64>, limits: [f64; 2]) -> Color32 {
     Color32::from_rgb(channel(0), channel(1), channel(2))
 }
 
+// Keep physical aspect by default. Very thin planes can occupy less than
+// one screen point. Use the same optional enlargement for drawing and picking.
+fn preview_rect(plot: Rect, span: egui::Vec2, expand: bool) -> (Rect, bool) {
+    let scale = (plot.width() / span.x).min(plot.height() / span.y);
+    let size = span * scale;
+    let thin = size.min_elem() < 8.;
+    let shown = if thin && expand {
+        size.max(vec2(32., 32.)).min(plot.size())
+    } else {
+        size
+    };
+    (Rect::from_center_size(plot.center(), shown), thin)
+}
+
 fn paint(
     ui: &mut Ui,
     area: Rect,
@@ -656,10 +635,11 @@ fn paint(
     texture: egui::TextureId,
     probe: &mut [usize; 2],
     pinned: &mut bool,
-) {
+    expand_short_axis: bool,
+) -> bool {
     if area.height() < 105. || area.width() < 180. {
         ui.label("请放大窗口查看全图");
-        return;
+        return false;
     }
     let p = ui.painter_at(area);
     let [w, h] = s.size;
@@ -667,8 +647,7 @@ fn paint(
     let [u, v] = UV[s.normal];
     let span = vec2((du * w as f64) as f32, (dv * h as f64) as f32);
     let plot = Rect::from_min_max(area.min + vec2(71., 19.), area.max - vec2(32., 57.));
-    let scale = (plot.width() / span.x).min(plot.height() / span.y);
-    let field = Rect::from_center_size(plot.center(), span * scale);
+    let (field, thin) = preview_rect(plot, span, expand_short_axis);
     let step = field.size() / vec2(w as f32, h as f32);
     let cell = |x: usize, y: usize| {
         Rect::from_min_size(
@@ -730,8 +709,8 @@ fn paint(
         p.text(pos, anchor, text, FontId::proportional(13.), MUTED);
     };
     let ticks = |count: usize, spacing: f32, gap: f32| {
-        let stride=(gap/spacing).ceil().max(1.) as usize;
-        let n = ((count-1)/stride).min(10);
+        let stride = (gap / spacing).ceil().max(1.) as usize;
+        let n = ((count - 1) / stride).min(10);
         (0..=n).map(move |i| i * (count - 1) / n.max(1))
     };
     for i in ticks(w, step.x, 72.) {
@@ -792,4 +771,5 @@ fn paint(
         Align2::LEFT_CENTER,
         format!("{} {}", limit(hi), s.display_unit),
     );
+    thin
 }

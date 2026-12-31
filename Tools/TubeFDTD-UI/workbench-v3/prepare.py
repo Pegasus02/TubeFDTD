@@ -20,6 +20,21 @@ def check_path(path):
     return path
 
 
+def install_matching(files):
+    """Check the whole component before adding any missing files."""
+    pending = {}
+    for target, data in files.items():
+        check_path(target)
+        if not target.exists():
+            pending[target] = data
+        elif target.read_bytes() != data:
+            raise SystemExit(f"Refusing to overwrite a different file: {target}")
+    for target, data in pending.items():
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with target.open("xb") as stream:
+            stream.write(data)
+
+
 def prepare_kernel():
     pinned = json.loads((LOCAL / "rc1.json").read_bytes())
     if len(pinned) != 7 or any(Path(key).parent != Path("src/tube_fdtd") for key in pinned):
@@ -30,15 +45,8 @@ def prepare_kernel():
         data = source.read_bytes()
         if hashlib.sha256(data).hexdigest() != digest:
             raise SystemExit(f"Kernel checksum mismatch: {source} (check LF line endings)")
-        target = check_path(MIRROR / name)
-        if not target.exists():
-            pending[target] = data
-        elif target.read_bytes() != data:
-            raise SystemExit(f"Refusing to overwrite a different file: {target}")
-    for target, data in pending.items():
-        target.parent.mkdir(parents=True, exist_ok=True)
-        with target.open("xb") as stream:
-            stream.write(data)
+        pending[MIRROR / name] = data
+    install_matching(pending)
 
 
 def deploy(*args):
@@ -52,12 +60,25 @@ def files(folder):
     return {p.relative_to(folder) for p in folder.rglob("*") if check_path(p).is_file()}
 
 
+def prepare_large():
+    """Stage only the two client files embedded in studio's large/client.rs."""
+    client = {HERE / "bin/large" / name: check_path(HERE / "large" / name).read_bytes()
+              for name in ("control.py", "preset_protocol.py")}
+    install_matching(client)
+    for path, data in client.items():
+        print("Verified", path.relative_to(HERE).as_posix(), hashlib.sha256(data).hexdigest())
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--stage", nargs="?", const=STAGE, type=Path, choices=[STAGE],
                         help="also create or verify bin/remote-package")
+    parser.add_argument("--large", action="store_true",
+                        help="install or verify the optional Windows fixed-preset client")
     args = parser.parse_args()
     prepare_kernel()
+    if args.large:
+        prepare_large()
     if not args.stage:
         deploy()
         return

@@ -85,18 +85,23 @@ mod tests {
             let mut logs = paths.each_ref().map(|_| Journal::default());
             for i in 0..40 {
                 for (j, log) in logs.iter_mut().enumerate() {
-                    log.append(&paths[j], &json!({"seq":block*40+i+1,"stream":j,"text":"求解进度"})).unwrap();
+                    log.append(
+                        &paths[j],
+                        &json!({"seq":block*40+i+1,"stream":j,"text":"求解进度"}),
+                    )
+                    .unwrap();
                 }
             }
             assert!(logs[0].append(&paths[1], &json!({})).is_err());
-
         }
         for (j, path) in paths.iter().enumerate() {
             let text = fs::read_to_string(path).unwrap();
             assert_eq!(text.lines().count(), 120);
             for (i, row) in text.lines().enumerate() {
-                assert_eq!(serde_json::from_str::<Value>(row).unwrap(),
-                    json!({"seq":i+1,"stream":j,"text":"求解进度"}));
+                assert_eq!(
+                    serde_json::from_str::<Value>(row).unwrap(),
+                    json!({"seq":i+1,"stream":j,"text":"求解进度"})
+                );
             }
         }
     }

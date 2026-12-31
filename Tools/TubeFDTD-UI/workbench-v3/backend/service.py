@@ -1,15 +1,16 @@
-"""TubeFDTD v1. A single request per process. Exiting is never a control command."""
+"""Shared TubeFDTD v1 request handler. Exiting is never a control command."""
 import hmac
 import os
 import re
 import time
 import uuid
+from urllib.parse import quote_from_bytes
 
 import bundle
 import scheduler
-from storage import (HOME, ROOT, RELEASE, VERSION, MIB, OWNER, Refused, Journal,
-                     audit, encode, identity, load, locked, private, read, require,
-                     save, sha, sync_dir, task_id, uid)
+from storage import (HOME, ROOT, RELEASE, VERSION, MIB, OWNER, RECORD_ERRORS, Refused, Journal,
+                     audit, encode, identity, load, locked, private, publish_task,
+                     read, require, save, sha, task_id, uid)
 
 SPEC = ("request_id", "input_sha256", "eps_sha256", "engine", "precision")
 GUARDS = ("revision", "job_id", "submit_time", "start_time")
@@ -54,9 +55,6 @@ def accept(q, op, instance, actor):
         old = Journal(private(ROOT/"tasks")/origin, instance, actor)
         source = private(old.path/"bundle")
         fields = spec(dict(old.task, request_id=uid(q["request_id"])))
-    elif op == "submit-local":
-        source = private(q["source"])
-        fields = spec(q)
     else:
         fields = spec(q)
     rid = task_id(instance, fields["request_id"])
@@ -70,7 +68,9 @@ def accept(q, op, instance, actor):
         stage.mkdir()
         save(stage/"reservation.json", dict(actor=actor, **fields))
         return dict(stage=stage.relative_to(HOME).as_posix())
-    if op == "submit":
+    if op == "submit-local":
+        source = private(q["source"])
+    elif op == "submit":
         source = private(ROOT/"uploads") / uid(q["stage"].split("/")[-1])
         require(source.relative_to(HOME).as_posix() == q["stage"] and
                 load(private(source)/"reservation.json") == dict(actor=actor, **fields), "CONFLICT")
@@ -111,9 +111,8 @@ def accept(q, op, instance, actor):
                 submit_time="", start_time="", step=0, total=total, terminal=False, exit="",
                 solver_exit=None, integrity="pending", control="none", evidence="UNKNOWN")
     Journal(temp, instance, actor, initial=task)
-    # The existence of this directory is the one-way fence. No retry can reach sbatch.
-    temp.rename(run)
-    sync_dir(run.parent)
+    # Once visible, replay can only refresh this task, never submit it again.
+    publish_task(temp, run)
     j = Journal(run, instance, actor)
     try:
         job_id = scheduler.submit(run, intent)
@@ -128,9 +127,15 @@ def accept(q, op, instance, actor):
 
 
 def refresh(j):
+    return _observe(j)[0]
+
+
+def _observe(j):
+    """Bind a completed task and its inventory to a single verification pass."""
     old = j.task
     t = dict(old)
     run = j.path
+    inventory = None
     if not t["terminal"]:
         try:
             live = scheduler.inspect_job(run, load(run/"intent.json"), t["job_id"], t["attempt"])
@@ -141,7 +146,7 @@ def refresh(j):
             t.update(evidence=str(exc), slurm="UNKNOWN")
     if t["slurm"] != "NOT_SUBMITTED":
         try:
-            rows = bundle.worker_rows(run, t)
+            rows, log = bundle.worker_log(run, t)
             step = next((e["body"]["step"] for e in reversed(rows) if e["type"] == "progress"), 0)
             require(step >= t["step"], "GAP")
             t["step"] = step
@@ -150,35 +155,103 @@ def refresh(j):
                 require(x["run_id"] == t["task_id"] and x["job_id"] == t["job_id"], "OWNER")
                 t.update(solver_exit=x.get("launch_exit"), node_exit=x["code"], error=x.get("error",""))
             if t["terminal"] and t["slurm"] == "COMPLETED":
-                inventory = bundle.verify(run, t, rows)
+                inventory = bundle.verify(run, t, rows, log)
                 digest = sha(encode(inventory))
                 require(t.get("inventory_sha256", digest) == digest, "HASH")
                 t.update(integrity="verified", inventory_sha256=digest, error="")
             elif t["terminal"]:
                 t["integrity"] = "unavailable"
-        except (OSError, ValueError, KeyError, TypeError, Refused) as exc:
+        except RECORD_ERRORS as exc:
+            inventory = None
             t.update(integrity="failed", error=str(exc) if isinstance(exc, Refused) else "INCOMPLETE")
     if old != t:
         changed = any(old[k] != t[k] for k in ("job_id","slurm","submit_time","start_time","terminal"))
         j.add("observed", t, bump=changed)
-    return j.task
+    return j.task, inventory
 
 
 def control(j, q):
     t = refresh(j)
     require(type(q["revision"]) is int and all(q[k] == t[k] for k in GUARDS)
             and t["control"] == "none" and t["evidence"] == "confirmed" and
+            t["slurm"] in ("PENDING", "RUNNING") and t.get("live") is True and
             not t["terminal"] and t["job_id"] and t["submit_time"], "STALE")
-    j.add("cancel_intent", dict(control="cancel_pending"), bump=True)
+    intent = load(j.path/"intent.json")
     try:
-        scheduler.cancel(j.path, load(j.path/"intent.json"), t["job_id"], t["attempt"],
+        j.add("cancel_intent", dict(control="cancel_pending"), bump=True)
+    except (OSError, Refused):
+        # Publication can succeed before directory sync or the cursor fails.
+        # Still under catalog.lock and strictly before calling the scheduler,
+        # replay the durable chain rather than guessing which write failed.
+        journal = Journal(j.path, j.instance, j.actor)
+        pending = dict(t, control="cancel_pending", revision=t["revision"] + 1)
+        require(journal.task in (t, pending), "GAP")
+        journal.add("cancel_not_sent", dict(control="none"), bump=True, reason="CANCEL_NOT_SENT")
+        raise Refused("CANCEL_NOT_SENT") from None
+    try:
+        scheduler.cancel(j.path, intent, t["job_id"], t["attempt"],
                          t["submit_time"], t["start_time"])
     except scheduler.Stop as exc:
-        j.add("cancel_uncertain" if str(exc) == "UNKNOWN" else "cancel_rejected",
-              dict(control="cancel_pending" if str(exc) == "UNKNOWN" else "none"), bump=True)
+        # Both adapters report UNKNOWN after a possible side effect. A fresh
+        # scheduler observation alone cannot prove that a request was lost.
+        reason = str(exc)
+        event = {"UNKNOWN": "cancel_uncertain", "CANCEL_NOT_SENT": "cancel_not_sent"}
+        j.add(event.get(reason, "cancel_rejected"),
+              dict(control="cancel_pending" if reason == "UNKNOWN" else "none"),
+              bump=True, reason=reason)
         raise
     j.add("cancel_requested", dict(control="cancel_requested"), bump=True)
     return dict(task=j.task)
+
+
+def task_list(q, instance, actor):
+    """Page by immutable directory name, never by a mutable row offset.
+
+    Cursors are only comparison keys. Escaping also keeps malformed directory
+    names representable in JSON. A client without page support must never
+    mistake part of the catalog for the entire account.
+    """
+    size = q.get("page_size")
+    if "page_size" in q:
+        require(type(size) is int and 1 <= size <= 512, "PROTOCOL")
+    after = q.get("after", "")
+    if "after" in q:
+        require(size and isinstance(after, str) and
+                re.fullmatch(r"[a-zA-Z0-9_.~%\-]{1,3072}", after), "PROTOCOL")
+    entries = sorted((quote_from_bytes(os.fsencode(path.name)), path)
+                     for path in private(ROOT/"tasks").iterdir())
+    tasks, damaged = [], []
+    # The strict v1 decoder accepts 1 MiB including the reply envelope and
+    # cursor. encode() adds one newline per record, covering array commas.
+    remaining = MIB - 4096
+    last = more = None
+    for key, directory in entries:
+        if key <= after:
+            continue
+        if size and len(tasks) + len(damaged) == size:
+            more = last
+            break
+        try:
+            uid(directory.name)
+            j = Journal(directory, instance, actor)
+            item = j.task if j.task["terminal"] else refresh(j)
+            require(type(item["accepted"]) is int, "GAP")
+            target = tasks
+            cost = len(encode(item))
+        except RECORD_ERRORS:
+            item, target, cost = key, damaged, len(encode(key))
+        if cost > remaining:
+            require(size and last, "LIST_LIMIT")
+            more = last
+            break
+        target.append(item)
+        remaining -= cost
+        last = key
+    tasks.sort(key=lambda t: t["accepted"], reverse=True)
+    reply = dict(tasks=tasks, damaged=damaged)
+    if size:
+        reply["next"] = more
+    return reply
 
 
 def dispatch(q, instance, actor):
@@ -209,28 +282,24 @@ def dispatch(q, instance, actor):
         return dict(capabilities=scheduler.capabilities(), release=RELEASE.name, version=VERSION,
                     installation="verified", entries=len(manifest["files"]))
     if op == "capabilities":
-        return dict(capabilities=scheduler.capabilities())
+        # Only the owner's local doctor needs the approved Slurm account.
+        caps = scheduler.capabilities()
+        caps.pop("account", None)
+        return dict(capabilities=caps)
     if op in ("submit-local","submit","stage","clone"):
         return accept(q, op, instance, actor)
     if op == "list":
-        tasks, failures = [], []
-        for directory in private(ROOT/"tasks").iterdir():
-            try:
-                uid(directory.name)
-                j = Journal(directory, instance, actor)
-                tasks.append(j.task if j.task["terminal"] else refresh(j))
-            except (OSError, Refused, ValueError, KeyError, TypeError):
-                failures.append(directory.name)
-        return dict(tasks=sorted(tasks, key=lambda t:t["accepted"], reverse=True), damaged=failures)
+        return task_list(q, instance, actor)
     j = Journal(private(ROOT/"tasks")/uid(q["task_id"]), instance, actor)
     if op == "cancel":
         try:
             return control(j, q)
         except (Refused, scheduler.Stop) as e:
-            j.add("control_denied", reason=str(e))
+            # A pre-dispatch write error may have required a journal replay.
+            Journal(j.path, instance, actor).add("control_denied", reason=str(e))
             raise
     if op in ("events","logs"):
-        rows = j.rows if op == "events" else bundle.worker_rows(j.path, j.task)
+        rows = j.rows if op == "events" else bundle.worker_log(j.path, j.task)[0]
         after = q.get("after",0)
         require(type(after) is int and 0 <= after <= len(rows), "GAP")
         return dict(events=rows[after:after+64], more=len(rows) > after+64)
@@ -239,10 +308,8 @@ def dispatch(q, instance, actor):
     if op in ("attach","status","detach"):
         return dict(task=refresh(j) if op != "detach" else j.task)
     if op == "fetch":
-        t = refresh(j)
-        require(t["integrity"] == "verified", "INCOMPLETE")
-        files = bundle.verify(j.path, t, bundle.worker_rows(j.path,t))
-        require(sha(encode(files)) == t["inventory_sha256"], "HASH")
+        t, files = _observe(j)
+        require(t["integrity"] == "verified" and files is not None, "INCOMPLETE")
         return dict(task=t, dir=j.path.relative_to(HOME).as_posix(), files=files)
     raise Refused("UNSUPPORTED")
 

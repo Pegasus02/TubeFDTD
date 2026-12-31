@@ -1,0 +1,6 @@
+{
+  "doctor": "TubeFDTD_Workbench_03/bin/tubectl",
+  "partition": "gpu-example",
+  "gpu_type": "p100-16g",
+  "preset_sha256": ""
+}

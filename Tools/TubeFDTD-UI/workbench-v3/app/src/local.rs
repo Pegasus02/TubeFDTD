@@ -275,6 +275,31 @@ fn check_installation(worker: &Path) -> Res<()> {
     )
 }
 
+fn create_log(dir: &Path) -> Res<File> {
+    let mut options = File::options();
+    options.write(true).create_new(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        options.share_mode(1); // FILE_SHARE_READ only while collecting the stream.
+    }
+    options.open(dir.join("worker.jsonl")).map_err(io)
+}
+
+fn check_log(exit: &Value, events: &[u8]) -> Res<()> {
+    let digest = hash(events);
+    let size = events.len() as u64;
+    // Previous releases only recorded the hash of the process output.
+    check(
+        exit["worker_log_sha256"] == digest
+            && exit.get("worker_log_bytes").is_none_or(|n| n == size)
+            && exit
+                .get("after_sync")
+                .is_none_or(|s| s["bytes"] == size && s["sha256"] == digest),
+        "HASH:进程事件流与刷盘或重读结果不一致",
+    )
+}
+
 pub fn execute(root: &Path, request: &Value, emit: &mut dyn FnMut(Value)) -> Res<()> {
     check_installation(&crate::worker())?;
     #[cfg(target_os = "macos")]
@@ -301,7 +326,7 @@ pub fn execute(root: &Path, request: &Value, emit: &mut dyn FnMut(Value)) -> Res
     let wire = format!("{req}\n");
     check(wire.len() <= MIB as usize, "请求超过 1 MiB")?;
     save(&dir, "request.json", wire.as_bytes())?;
-    let mut log = File::create_new(dir.join("worker.jsonl")).map_err(io)?;
+    let mut log = create_log(&dir)?;
     let stderr = File::create_new(dir.join("stderr.log")).map_err(io)?;
     let mut cmd = Command::new(crate::python()?);
     // The sealed STEP adapter looks up TubeFDTD/cad-v2 below LOCALAPPDATA.
@@ -337,6 +362,7 @@ pub fn execute(root: &Path, request: &Value, emit: &mut dyn FnMut(Value)) -> Res
     let mut forced = false;
     let mut stop_since = None;
     let mut raw_hash = Sha256::new();
+    let mut total_bytes = 0;
     let collect = (|| -> Res<()> {
         let stdout = child.stdout.take().ok_or("本机结果管道不可用")?;
         let (tx, rx) = mpsc::sync_channel(8);
@@ -348,7 +374,6 @@ pub fn execute(root: &Path, request: &Value, emit: &mut dyn FnMut(Value)) -> Res
             .write_all(wire.as_bytes())
             .map_err(io)?;
         let mut eof = false;
-        let mut total_bytes = 0;
         loop {
             if launch && dir.join("cancel.request").exists() {
                 stop_since.get_or_insert_with(Instant::now);
@@ -409,15 +434,21 @@ pub fn execute(root: &Path, request: &Value, emit: &mut dyn FnMut(Value)) -> Res
     }
     let status = child.wait().map_err(io)?;
     log.sync_all().map_err(io)?;
+    let synced = read(&dir, "worker.jsonl", 128 * MIB);
     drop(log);
-    record(
-        &dir,
-        "exit.json",
-        &json!({"pid":pid,"code":status.code(),"success":status.success(),
+    let exit = json!({"pid":pid,"code":status.code(),"success":status.success(),
         "forced_stop":forced,"elapsed_ms":started.elapsed().as_millis(),"request_sha256":hash(wire.as_bytes()),
-        "worker_log_sha256":format!("{:x}",raw_hash.finalize()),"run_id":run,"id":uid}),
-    )?;
+        "worker_log_sha256":format!("{:x}",raw_hash.finalize()),"worker_log_bytes":total_bytes,
+        "after_sync":synced.as_ref().ok().map(|data| json!({"bytes":data.len(),"sha256":hash(data)})),
+        "run_id":run,"id":uid});
+    drop(synced);
+    record(&dir, "exit.json", &exit)?;
     collect?;
+    check(
+        exit["after_sync"]["bytes"] == total_bytes
+            && exit["after_sync"]["sha256"] == exit["worker_log_sha256"],
+        "HASH:进程事件流刷盘核对失败",
+    )?;
     let make = |ty: &str, body: Value| json!({"v":2,"seq":seq+1,"id":uid,"run_id":run,"type":ty,"body":body});
     if forced && launch {
         emit(make("state", json!({"state":"forced_stop"})));
@@ -550,10 +581,7 @@ fn inspect(dir: &Path, run_id: &str) -> Res<Value> {
         "NO_DEVICE:实际后端、设备或精度不符",
     )?;
     let events = read(dir, "worker.jsonl", 128 * MIB)?;
-    check(
-        exit["worker_log_sha256"] == hash(&events),
-        "HASH:进程事件流已变化",
-    )?;
+    check_log(&exit, &events)?;
     let mut states = [
         "checked",
         "running",
@@ -616,6 +644,36 @@ mod tests {
     use super::*;
 
     #[test]
+    fn journal_rejects_zero_filled_intervals_and_conflicting_sync_receipts() -> Res<()> {
+        let dir = tempfile::tempdir().map_err(io)?;
+        let mut log = create_log(dir.path())?;
+        let bytes = b"{\"state\":\"running\"}\n".repeat(640);
+        for row in bytes.split_inclusive(|b| *b == b'\n') {
+            log.write_all(row).map_err(io)?;
+        }
+        log.sync_all().map_err(io)?;
+        assert_eq!(read(dir.path(), "worker.jsonl", MIB)?, bytes);
+        #[cfg(windows)]
+        assert!(File::options()
+            .write(true)
+            .open(dir.path().join("worker.jsonl"))
+            .is_err());
+        drop(log);
+        let mut exit = json!({"worker_log_sha256":hash(&bytes)});
+        check_log(&exit, &bytes)?;
+        exit["after_sync"] = json!({"bytes":bytes.len(), "sha256":hash(&bytes)});
+        let mut reopened = read(dir.path(), "worker.jsonl", MIB)?;
+        check_log(&exit, &reopened)?;
+        reopened[10599..11098].fill(0);
+        assert!(check_log(&exit, &reopened)
+            .unwrap_err()
+            .starts_with("HASH:"));
+        exit["after_sync"]["sha256"] = json!(hash(&reopened));
+        assert!(check_log(&exit, &bytes).unwrap_err().starts_with("HASH:"));
+        Ok(())
+    }
+
+    #[test]
     fn reject_mixed_installations_before_launch() {
         let dir = tempfile::tempdir().unwrap();
         let metadata = dir.path().join("adapter.json");
@@ -626,7 +684,9 @@ mod tests {
         check_installation(&script).unwrap();
         bytes[0] ^= 1;
         fs::write(metadata, bytes).unwrap();
-        assert!(check_installation(&script).unwrap_err().starts_with("STALE:"));
+        assert!(check_installation(&script)
+            .unwrap_err()
+            .starts_with("STALE:"));
     }
 
     #[test]

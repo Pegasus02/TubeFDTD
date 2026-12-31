@@ -1,6 +1,6 @@
 # TubeFDTD
 
-三维光学 FDTD 求解器，包含 Python 计算内核、Rust 中文桌面工作台和独立的 Slurm 任务后端。可以从 CPU 示例开始，也可以用自己的三维几何或光学模型。
+三维光学 FDTD 求解器，包含 Python 计算内核、Rust 中文桌面工作台和独立的 Slurm 或 Windows 任务后端。可以从 CPU 示例开始，也可以用自己的三维几何或光学模型。
 
 **[工作台 0.3.0 构建指南](Tools/TubeFDTD-UI/workbench-v3/README.md)** · [光学模型交换](Tools/TubeFDTD-UI/workbench-v3/OPTICS.md) · [LSF 导出脚本](Tools/TubeFDTD-UI/workbench-v3/exporter/TubeFDTD.lsf) · [独立后端与命令行](Tools/TubeFDTD-UI/workbench-v3/backend/README.md) · [更新记录](CHANGELOG.md)
 
@@ -9,7 +9,8 @@
 | 用 Python 推进一个三维算例 | 运行下方平面波示例，默认使用 CPU |
 | 建模和看场图 | [编译工作台](Tools/TubeFDTD-UI/workbench-v3/README.md)，导入 [玻璃块样例](Tools/TubeFDTD-UI/workbench-v3/Examples/Optics/glass.json)，或打开微管与波导示例 |
 | 迁移 Lumerical FDTD 工程 | 在有许可的源机[导出一次](Tools/TubeFDTD-UI/workbench-v3/exporter/README.md)，在工作台独立读取 JSON 和计算 |
-| 管理远端任务 | 按站点配置 [SSH 客户端](Tools/TubeFDTD-UI/workbench-v3/remote/README.md) 和 [Slurm 后端](Tools/TubeFDTD-UI/workbench-v3/backend/README.md)，支持 CLI 和 GUI 交替接入 |
+| 管理远端任务 | 按站点配置 [SSH 客户端](Tools/TubeFDTD-UI/workbench-v3/remote/README.md)，选择 [Slurm 后端](Tools/TubeFDTD-UI/workbench-v3/backend/README.md) 或 [Windows 单槽队列](Tools/TubeFDTD-UI/workbench-v3/backend/windows/README.md)，支持 CLI 和 GUI 交替接入 |
+| 管理固定四卡整圆对照 | Windows 工作台可安装[大规模求解控制器](Tools/TubeFDTD-UI/workbench-v3/large/README.md)。需站点预装兼容预设，仅收取摘要，不接收编辑器草稿 |
 
 工作台与 Python 包独立编号。当前公开源码版保留 Python 内核 0.1.1rc1。安装 Python 包只安装内核。工作台提供源码、构建步骤和示例，运行库和集群配置需要在使用端准备。
 

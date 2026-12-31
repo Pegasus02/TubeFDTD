@@ -360,7 +360,10 @@ impl Manager {
 /// reads a connection profile, writes an event or contacts the cluster.
 pub fn read_history(root: &Path, run_id: &str) -> Res<()> {
     let job = Job::load(root, run_id)?;
-    guard(job.data["state"] == "verified" && job.data["probe"] == false, SHORT)?;
+    guard(
+        job.data["state"] == "verified" && job.data["probe"] == false,
+        SHORT,
+    )?;
     job.verify_existing()
 }
 
@@ -380,7 +383,11 @@ impl Job {
             STALE,
         )?;
         target(&data["target"])?;
-        let job = Self { dir, data, journal: Journal::default() };
+        let job = Self {
+            dir,
+            data,
+            journal: Journal::default(),
+        };
         let raw = read(&folder(&job.dir, "upload")?.join("intent.json"), MIB)?;
         guard(
             sha(&raw) == job.data["intent_sha"] && strict(&raw)?["token"] == job.data["token"],

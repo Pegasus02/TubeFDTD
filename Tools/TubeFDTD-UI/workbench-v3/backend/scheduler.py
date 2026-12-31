@@ -55,14 +55,17 @@ def _identity():
     return user, str(uid)
 
 
-def _call(*args):
+def _environment(user):
     # No SBATCH_/SCANCEL_/SQUEUE_ overrides, forwarding sockets, user shell
     # commands or arbitrary application variables are passed to a batch job.
+    return dict(HOME=str(Path.home()), USER=user, LOGNAME=user, PATH="/usr/bin:/bin",
+                LANG="C.UTF-8", SLURM_TIME_FORMAT="standard")
+
+
+def _call(*args):
     user, _ = _identity()
-    env = dict(HOME=str(Path.home()), USER=user, LOGNAME=user, PATH="/usr/bin:/bin",
-               LANG="C.UTF-8", SLURM_TIME_FORMAT="standard")
     try:
-        out = subprocess.run(args, env=env, stdin=subprocess.DEVNULL, timeout=12,
+        out = subprocess.run(args, env=_environment(user), stdin=subprocess.DEVNULL, timeout=12,
                              capture_output=True, check=True, encoding="utf-8")
     except (OSError, subprocess.SubprocessError, UnicodeError):
         raise Stop("SLURM") from None
@@ -145,7 +148,11 @@ def _resources():
     runtime = os.access(Path.home() / PYTHON, os.X_OK)
     reason = ("RUNTIME" if not runtime else "BUSY" if active >= quota else
               "NO_DEVICE" if not nodes else "")
-    caps = dict(partition=PART, gpu_type=GPU, quota=quota, active=active,
+    # The UI displays only a few nodes. Filter the full list before truncating it.
+    four_gpu = [n for n in nodes if n["cards"] >= 4 and n["cpus"] >= 4 and n["free_mib"] >= 34000]
+    caps = dict(scheduler="slurm", slurm_managed=True, four_gpu_candidates=four_gpu[:8],
+                account=account,
+                partition=PART, gpu_type=GPU, quota=quota, active=active,
                 remaining=max(0, quota - active), queue=queue[:32], queue_size=len(queue),
                 nodes=len(nodes), candidates=nodes[:8], mem_mib=MEM, seconds=SECONDS,
                 cpu=["fp32", "fp64"], gpu=["fp32"], reserved_gpu=True, cpus=1,
@@ -282,14 +289,36 @@ def inspect_job(run: Path, intent: dict, job_id: str, attempt: int):
 def cancel(run: Path, intent: dict, job_id: str, attempt: int, submit_time: str, start_time: str):
     user, _ = _identity()
     _check(re.fullmatch(JOB, job_id) and submit_time, "STALE")
-    job = inspect_job(run, intent, job_id, attempt)
+    try:
+        job = inspect_job(run, intent, job_id, attempt)
+    except Stop as exc:
+        if str(exc) == "UNKNOWN":
+            raise Stop("CANCEL_NOT_SENT") from None
+        raise
     _check(job["live"] and job["slurm"] in {"PENDING", "RUNNING"}
            and job["job_id"] == job_id and job["submit_time"] == submit_time
            and job["start_time"] == start_time, "STALE")
     # Re-apply all Slurm filters in one controller RPC, including state so an
     # old pending-state click cannot stop an allocation that just started.
+    args = ["scancel", "--ctld", "--user=" + user, "--name=" + intent["name"],
+            "--partition=" + PART, "--state=" + job["slurm"], job_id]
+    # Separate exec failure from all errors after launch. A timeout, nonzero
+    # exit or lost acknowledgement cannot rule out delivery to the controller.
     try:
-        _call("scancel", "--ctld", "--user=" + user, "--name=" + intent["name"],
-              "--partition=" + PART, "--state=" + job["slurm"], job_id)
-    except Stop:
+        child = subprocess.Popen(args, env=_environment(user), stdin=subprocess.DEVNULL,
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError:
+        raise Stop("CANCEL_NOT_SENT") from None
+    except subprocess.SubprocessError:
         raise Stop("UNKNOWN") from None
+    try:
+        with child:
+            try:
+                code = child.wait(timeout=12)
+            except subprocess.TimeoutExpired:
+                child.kill()
+                raise
+    except Exception:
+        # Once started even an unexpected error must leave control pending.
+        raise Stop("UNKNOWN") from None
+    _check(code == 0, "UNKNOWN")

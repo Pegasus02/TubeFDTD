@@ -17,6 +17,22 @@ pub(super) fn valid_id(v: &Value) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
 }
 
+// The pinned Python 3.11 worker accepts COM0/LPT0 as local file stems.
+// Remote v1 rejects those too, both at submission and during receipt.
+pub(crate) fn valid_monitor_id(v: &Value, remote: bool) -> bool {
+    if !valid_id(v) {
+        return false;
+    }
+    match string(v).to_ascii_uppercase().as_str() {
+        "AUX" | "CON" | "PRN" | "NUL" => false,
+        "COM0" | "LPT0" => !remote,
+        name => !matches!(
+            name.as_bytes(),
+            [b'C', b'O', b'M', b'1'..=b'9'] | [b'L', b'P', b'T', b'1'..=b'9']
+        ),
+    }
+}
+
 fn array<'a>(v: &'a Value, what: &str) -> Result<&'a Vec<Value>, String> {
     v.as_array().ok_or_else(|| format!("{what}应为数组"))
 }
@@ -308,8 +324,12 @@ fn physics(s: &Value) -> Result<(), String> {
     for m in array(&p["monitors"], "监视面")? {
         keys(m, "id kind axis region frequencies_hz")?;
         check(
-            valid_id(&m["id"]) && ids.insert(string(&m["id"]).to_ascii_lowercase()),
-            "监视面 ID 重复或无效",
+            valid_monitor_id(&m["id"], false),
+            "监视面 ID 须以英文字母开头，限 64 个英文字母、数字、_ 或 -。请避开 AUX、CON、PRN、NUL、COM1–9 和 LPT1–9。",
+        )?;
+        check(
+            ids.insert(string(&m["id"]).to_ascii_lowercase()),
+            "监视面 ID 重复，大小写视为相同。",
         )?;
         let r = &m["region"];
         check(

@@ -13,7 +13,7 @@ fn convert_only_compatible_units() {
     assert_eq!(parse_value("1e999", "nm", false), None);
     assert_eq!(parse_value("2.5", "", true), None);
     let scaled = parse_value("1.95e-30 C·m", "10^-30 C·m", false).unwrap();
-    assert!((scaled-1.95).abs()<1e-14);
+    assert!((scaled - 1.95).abs() < 1e-14);
     assert_eq!(parse_value("1 V/m", "10⁻³⁰ C·m", false), None);
 }
 

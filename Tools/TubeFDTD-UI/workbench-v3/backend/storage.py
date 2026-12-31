@@ -1,28 +1,30 @@
-"""Private POSIX shared storage. Every transition is one immutable event with its snapshot."""
-import contextlib
-import fcntl
+"""Private v1 storage. Every transition is one immutable event with its snapshot."""
 import hashlib
 import json
 import math
 import os
 from pathlib import Path
-import pwd
-import re
-import stat
 import time
 import uuid
 
 MIB = 1 << 20
-HOME = Path.home().resolve()
-ROOT = HOME / "TubeFDTD_Workbench_03"
-UID = os.getuid()
-OWNER = pwd.getpwuid(UID).pw_name
-VERSION = "0.3.0-r03.2"
 RELEASE = Path(__file__).resolve().parent
+if os.name == "nt":
+    from windows_storage import WindowsStore as Store, UID, OWNER, VERSION
+    HOME = RELEASE.parents[1]
+else:
+    from posix_storage import PosixStore as Store, UID, OWNER, VERSION
+    HOME = Path.home().resolve()
+ROOT = HOME / "TubeFDTD_Workbench_03"
 
 
 class Refused(Exception):
     pass
+
+
+# Isolate malformed persistent records at the task boundary on both platforms.
+RECORD_ERRORS = (Refused, OSError, ValueError, TypeError, KeyError, IndexError,
+                 AttributeError, OverflowError, RecursionError)
 
 
 def require(condition, code="INCOMPLETE"):
@@ -39,8 +41,9 @@ def sha(raw):
     return hashlib.sha256(raw).hexdigest()
 
 
-def encode(data):
-    return (json.dumps(data, sort_keys=True, allow_nan=False, separators=(",", ":")) + "\n").encode()
+def encode(data, *, ensure_ascii=True):
+    return (json.dumps(data, sort_keys=True, allow_nan=False, ensure_ascii=ensure_ascii,
+                       separators=(",", ":")) + "\n").encode("utf8")
 
 
 def decode(raw):
@@ -57,54 +60,40 @@ def decode(raw):
                       parse_float=number, parse_constant=number)
 
 
-def private(path):
-    st = path.lstat()
-    require(path.resolve() == path and stat.S_ISDIR(st.st_mode) and
-            st.st_uid == UID and st.st_mode & 0o077 == 0, "PERMISSION")
-    return path
-
-
-def read(path, limit=MIB):
-    require(path.resolve() == path, "PERMISSION")
-    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as f:
-        st = os.fstat(f.fileno())
-        require(stat.S_ISREG(st.st_mode) and st.st_uid == UID and st.st_nlink == 1, "PERMISSION")
-        require(st.st_size <= limit, "BUDGET")
-        data = f.read(limit + 1)
-        require(len(data) <= limit, "BUDGET")
-        return data
+_store = Store(ROOT, require)
+private, read = _store.private, _store.read
+sync_dir, locked = _store.sync_dir, _store.locked
+if os.name == "nt":
+    checked = _store.checked
 
 
 def load(path):
     return decode(read(path))
 
 
-def sync_dir(path):
-    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
-    try:
-        os.fsync(fd)
-    finally:
-        os.close(fd)
+def publish_task(temp, run):
+    """Publish once under catalog.lock, before any scheduler call."""
+    require(not os.path.lexists(run), "CONFLICT")
+    if os.name == "nt":
+        _store.publish(temp, run, replace=False)
+    else:
+        temp.rename(run)
+    sync_dir(run.parent)
 
 
 def save(path, data, replace=False):
+    """Write and flush a new sibling before the platform-specific atomic rename."""
+    private(path.parent)
     tmp = path.with_name("." + uuid.uuid4().hex)
-    with tmp.open("xb") as f:
-        f.write(data if isinstance(data, bytes) else encode(data))
-        f.flush()
-        os.fsync(f.fileno())
-    require(replace or not os.path.lexists(path), "CONFLICT")
-    os.replace(tmp, path)
-    sync_dir(path.parent)
-
-
-@contextlib.contextmanager
-def locked():
-    os.umask(0o077)
-    private(ROOT)
-    with os.fdopen(os.open(ROOT/"catalog.lock", os.O_RDWR | os.O_NOFOLLOW | os.O_CREAT, 0o600), "r+b") as f:
-        fcntl.lockf(f, fcntl.LOCK_EX)
-        yield
+    stream = tmp.open("xb")
+    try:
+        with stream:
+            stream.write(data if isinstance(data, bytes) else encode(data))
+            stream.flush()
+            os.fsync(stream.fileno())
+        _store.publish(tmp, path, replace)
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 def identity():

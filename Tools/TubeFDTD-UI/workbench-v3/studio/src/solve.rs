@@ -1,3 +1,4 @@
+use super::backend::capabilities::manifest;
 use super::*;
 use wire::{phase, reason, Request, ENGINES};
 
@@ -149,7 +150,10 @@ impl Studio {
         self.rebuild_cache()
     }
     pub(super) fn preflight(&mut self) -> Result<()> {
-        check(engine(&self.solve.target) < 2 || self.backend.call.is_none(), "远程任务请使用后端页")?;
+        check(
+            engine(&self.solve.target) < 2 || self.backend.call.is_none(),
+            "远程任务请使用后端页",
+        )?;
         let p = self.prepared.as_ref().ok_or("请先检查求解网格")?;
         check(
             self.solve.caps[engine(&self.solve.target)]["available"] == true,
@@ -157,6 +161,7 @@ impl Studio {
         )?;
         self.solve.ticket = None;
         self.error.clear();
+        manifest::preflight(&self.book.draft.scene["physics"])?;
         self.link.send(
             "preflight",
             self.book.epoch,
@@ -166,9 +171,13 @@ impl Studio {
         Ok(())
     }
     pub(super) fn launch(&mut self) -> Result<()> {
-        check(engine(&self.solve.target) < 2 || self.backend.call.is_none(), "远程任务请使用后端页")?;
+        check(
+            engine(&self.solve.target) < 2 || self.backend.call.is_none(),
+            "远程任务请使用后端页",
+        )?;
         check(self.solve.active.is_none(), "已有活动任务，请勿重复提交")?;
         check(!self.link.fixture, "编辑器验证版未接入求解调度")?;
+        manifest::preflight(&self.book.draft.scene["physics"])?;
         let ticket = self.solve.ticket.take().ok_or("请先预检")?;
         let p = self.prepared.as_ref().ok_or("请重新生成网格")?;
         check(
@@ -192,10 +201,15 @@ impl Studio {
             return;
         }
         if self.solve.active.is_none() {
-            if let Some(item)=self.history.items.iter().find(|v|v["run_id"]==id && v["target"].is_object()) {
-                self.solve.target=item["target"].clone();
-                self.solve.ticket=None;
-                self.solve.progress=None;
+            if let Some(item) = self
+                .history
+                .items
+                .iter()
+                .find(|v| v["run_id"] == id && v["target"].is_object())
+            {
+                self.solve.target = item["target"].clone();
+                self.solve.ticket = None;
+                self.solve.progress = None;
             }
         }
         match self
@@ -256,7 +270,9 @@ impl Studio {
                 self.history.err = reason(b);
                 self.history.reader = Default::default();
             }
-            if matches!(r.op.as_str(), "launch" | "cancel" | "resume" | "query") && self.solve.active == r.body["run_id"].as_str().map(str::to_string) {
+            if matches!(r.op.as_str(), "launch" | "cancel" | "resume" | "query")
+                && self.solve.active == r.body["run_id"].as_str().map(str::to_string)
+            {
                 if b["terminal"] == true {
                     self.solve.active = None;
                     self.solve.state = "failed".into();
@@ -287,7 +303,10 @@ impl Studio {
                     b,
                 )?;
                 let diag = import::diagnostics(b);
-                let verified = format!("电边材料与求解输入一致  ·  ε {}", short(&p.meta["eps_sha256"]));
+                let verified = format!(
+                    "电边材料与求解输入一致  ·  ε {}",
+                    short(&p.meta["eps_sha256"])
+                );
                 let msg = if diag.is_empty() {
                     verified
                 } else {
@@ -356,11 +375,11 @@ impl Studio {
             match self.link.receive() {
                 Ok(None) => break,
                 Ok(Some((r, e))) => {
-                    let log_error=e["body"]["log_error"].as_str().map(str::to_owned);
+                    let log_error = e["body"]["log_error"].as_str().map(str::to_owned);
                     if let Err(msg) = self.event(r, e) {
                         self.fail(msg)
                     }
-                    if let Some(err)=log_error {
+                    if let Some(err) = log_error {
                         self.fail(format!("事件日志不完整，保留任务号并核对原始记录。{err}"));
                     }
                 }
@@ -398,11 +417,15 @@ impl Studio {
                     }
                     let previous = self.solve.target.clone();
                     let dipole = optics::dipole(&self.book.draft.scene);
-                    if dipole { ui.colored_label(AMBER, optics::PRECISION_HINT); }
+                    if dipole {
+                        ui.colored_label(AMBER, optics::PRECISION_HINT);
+                    }
                     ui.columns(2, |cols| {
                         let ui = &mut cols[0];
                         for (i, name) in ENGINES.iter().enumerate() {
-                            if i >= 2 && self.backend.call.is_some() { continue; }
+                            if i >= 2 && self.backend.call.is_some() {
+                                continue;
+                            }
                             let data = &self.solve.caps[i];
                             let selected = engine(&self.solve.target) == i;
                             let available = data["available"] == true;
@@ -468,7 +491,7 @@ impl Studio {
                         if self.backend.call.is_some() {
                             card().show(ui, |ui| {
                                 ui.set_min_width(ui.available_width());
-                                ui.label(h("远程 CPU / GPU",17.));
+                                ui.label(h("远程 CPU / GPU", 17.));
                                 ui.label(note("按后端配对，可从另一台电脑接入。"));
                                 if ui.add(primary("后端与任务 →")).clicked() {
                                     self.switch(Page::Backend);
@@ -592,8 +615,13 @@ impl Studio {
                                         self.prepare();
                                     }
                                 } else if self.prepared.is_some() {
+                                    let budget = manifest::preflight(ph);
+                                    if let Ok(Some(message)) | Err(message) = budget {
+                                        ui.colored_label(AMBER, message);
+                                    }
                                     ui.horizontal_wrapped(|ui| {
-                                        let can = data["available"] == true
+                                        let can = budget.is_ok()
+                                            && data["available"] == true
                                             && !self.link.busy("preflight")
                                             && self.solve.active.is_none();
                                         if ui
@@ -609,7 +637,8 @@ impl Studio {
                                         }
                                         if ui
                                             .add_enabled(
-                                                self.solve.ticket.is_some()
+                                                budget.is_ok()
+                                                    && self.solve.ticket.is_some()
                                                     && !self.link.fixture
                                                     && self.solve.active.is_none(),
                                                 primary("启动求解"),
@@ -642,12 +671,12 @@ impl Studio {
                                     ui.label(format!(
                                         "{}  ·  {}",
                                         phase(&self.solve.state),
-                                        &id.chars().take(12).collect::<String>()
+                                        id.chars().take(12).collect::<String>()
                                     ));
-                                if let Some(job) = &self.solve.job {
-                                    ui.label(format!("Slurm 作业 {job}"));
-                                }
-                                if let Some((a, b)) = self.solve.progress {
+                                    if let Some(job) = &self.solve.job {
+                                        ui.label(format!("Slurm 作业 {job}"));
+                                    }
+                                    if let Some((a, b)) = self.solve.progress {
                                         ui.add(
                                             ProgressBar::new(a as f32 / b as f32)
                                                 .text(format!("{a} / {b} 步")),

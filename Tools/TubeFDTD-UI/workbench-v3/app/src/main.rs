@@ -7,9 +7,17 @@ fn base() -> PathBuf {
     tube_studio::installation_root().expect("可执行文件安装路径无效")
 }
 fn worker() -> PathBuf {
-    let entry = if cfg!(target_os = "macos") { "local/mac_worker.py" } else { "local/worker.py" };
+    let entry = if cfg!(target_os = "macos") {
+        "local/mac_worker.py"
+    } else {
+        "local/worker.py"
+    };
     #[cfg(all(test, feature = "optics-audit"))]
-    { return PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..").join(entry); }
+    {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join(entry)
+    }
     #[cfg(not(all(test, feature = "optics-audit")))]
     base().join(entry)
 }
@@ -23,7 +31,10 @@ fn optical_workflow() {
     std::fs::create_dir(&root).unwrap();
     let port = router::open(root.clone()).unwrap();
     tube_studio::optical_proof(
-        port, root, path("TUBE_TEST_OPTICS_FILE"), path("TUBE_TEST_BLOCK_FILE"),
+        port,
+        root,
+        path("TUBE_TEST_OPTICS_FILE"),
+        path("TUBE_TEST_BLOCK_FILE"),
     );
 }
 fn python() -> Result<PathBuf, String> {
@@ -38,7 +49,8 @@ fn start() -> Result<(), String> {
     if !root.is_absolute() {
         return Err("请指定绝对路径作为工作台数据目录".into());
     }
-    let legacy = env::var_os("TUBEFDTD_LEGACY_HISTORY").map(PathBuf::from)
+    let legacy = env::var_os("TUBEFDTD_LEGACY_HISTORY")
+        .map(PathBuf::from)
         .filter(|p| p.is_absolute() && p.is_dir());
     let port = router::open(root.clone())?;
     tube_studio::run_with_backend(

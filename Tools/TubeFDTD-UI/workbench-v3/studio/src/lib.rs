@@ -1,8 +1,8 @@
 //! Native studio. The host owns the worker process and routing to all four targets.
 pub use eframe;
+pub use project::{immutable as save_once, inside as relative_path, parse as parse_document};
 pub use tube_api as api;
-pub use project::{parse as parse_document, inside as relative_path, immutable as save_once};
-pub fn verify_result(path: &std::path::Path, id: &str) -> std::result::Result<(),String> {
+pub fn verify_result(path: &std::path::Path, id: &str) -> std::result::Result<(), String> {
     results::Results::default().open_run(path, id)
 }
 #[cfg(feature = "fixture")]
@@ -12,6 +12,7 @@ mod import;
 mod optics;
 #[cfg(feature = "optics-audit")]
 pub use optics::optical_proof;
+mod backend;
 mod pages;
 mod project;
 mod results;
@@ -21,7 +22,6 @@ mod tests;
 mod theme;
 mod viewport;
 mod wire;
-mod backend;
 pub use backend::BackendCall;
 
 use eframe::egui::*;
@@ -40,9 +40,12 @@ pub fn application_data() -> Result<PathBuf> {
     let home = if cfg!(windows) {
         std::env::var_os("LOCALAPPDATA").map(PathBuf::from)
     } else {
-        std::env::var_os("HOME").map(|p|PathBuf::from(p).join("Library/Application Support"))
+        std::env::var_os("HOME").map(|p| PathBuf::from(p).join("Library/Application Support"))
     };
-    Ok(home.filter(|p| p.is_absolute()).ok_or("找不到本机应用数据目录")?.join("TubeFDTD"))
+    Ok(home
+        .filter(|p| p.is_absolute())
+        .ok_or("找不到本机应用数据目录")?
+        .join("TubeFDTD"))
 }
 fn resource_root(exe: &Path) -> Result<PathBuf> {
     let bin = exe.parent().ok_or("找不到可执行文件目录")?;
@@ -65,7 +68,10 @@ fn bundled_python(root: &Path, windows: bool) -> Result<Option<PathBuf>> {
         let local = root.join(folder);
         if local.is_dir() {
             let path = local.join(binary);
-            check(path.is_file(), "发行包内 Python 运行环境不完整，请恢复同版安装目录")?;
+            check(
+                path.is_file(),
+                "发行包内 Python 运行环境不完整，请恢复同版安装目录",
+            )?;
             return Ok(Some(path));
         }
     }
@@ -76,7 +82,11 @@ pub fn python_runtime() -> Result<PathBuf> {
         return Ok(p);
     }
     // In-place development worktrees keep the original per-user environment.
-    Ok(application_data()?.join(if cfg!(windows) { "venv/Scripts/python.exe" } else { "venv/bin/python3" }))
+    Ok(application_data()?.join(if cfg!(windows) {
+        "venv/Scripts/python.exe"
+    } else {
+        "venv/bin/python3"
+    }))
 }
 
 pub struct Options {
@@ -95,10 +105,19 @@ pub fn run(port: Box<dyn api::Port>) -> Result<()> {
 pub fn run_with(port: Box<dyn api::Port>, options: Options) -> Result<()> {
     native(port, options, false, None)
 }
-pub fn run_with_backend(port: Box<dyn api::Port>, options: Options, backend: BackendCall) -> Result<()> {
+pub fn run_with_backend(
+    port: Box<dyn api::Port>,
+    options: Options,
+    backend: BackendCall,
+) -> Result<()> {
     native(port, options, false, Some(backend))
 }
-fn native(port: Box<dyn api::Port>, options: Options, fixture: bool, backend: Option<BackendCall>) -> Result<()> {
+fn native(
+    port: Box<dyn api::Port>,
+    options: Options,
+    fixture: bool,
+    backend: Option<BackendCall>,
+) -> Result<()> {
     std::fs::create_dir_all(&options.root).map_err(io)?;
     let icon = eframe::icon_data::from_png_bytes(include_bytes!("../../assets/TubeFDTD.png"))
         .map_err(io)?;
@@ -121,7 +140,11 @@ fn native(port: Box<dyn api::Port>, options: Options, fixture: bool, backend: Op
         config,
         Box::new(move |cc| {
             theme::init(&cc.egui_ctx);
-            if let Some(scale) = std::env::var("TUBEFDTD_PPP").ok().and_then(|s| s.parse::<f32>().ok()).filter(|s| (1.0..=2.0).contains(s)) {
+            if let Some(scale) = std::env::var("TUBEFDTD_PPP")
+                .ok()
+                .and_then(|s| s.parse::<f32>().ok())
+                .filter(|s| (1.0..=2.0).contains(s))
+            {
                 cc.egui_ctx.set_pixels_per_point(scale);
             }
             #[cfg(feature = "fixture")]
@@ -131,13 +154,15 @@ fn native(port: Box<dyn api::Port>, options: Options, fixture: bool, backend: Op
             let mut app = Studio::new(port, options, fixture);
             app.backend.call = backend;
             if !fixture {
-                if let Some(path) = std::env::args_os().nth(1).map(PathBuf::from)
+                if let Some(path) = std::env::args_os()
+                    .nth(1)
+                    .map(PathBuf::from)
                     .filter(|p| optics::extension(p) && p.is_file())
                 {
                     app.ask(Intent::Open(path));
                 }
             }
-            #[cfg(feature="backend-audit")]
+            #[cfg(feature = "backend-audit")]
             app.setup_audit()?;
             Ok(Box::new(app))
         }),
@@ -305,7 +330,11 @@ impl Studio {
     }
     fn save(&mut self, copy: bool) -> bool {
         let single = optics::portable(&self.book.draft.scene);
-        let saved_single = self.book.file.as_ref().is_some_and(|(p, _)| optics::single_file(p) && p.is_file());
+        let saved_single = self
+            .book
+            .file
+            .as_ref()
+            .is_some_and(|(p, _)| optics::single_file(p) && p.is_file());
         let folder = if single && (copy || self.book.file.is_none() || saved_single) {
             return self.save_optical(copy);
         } else if copy || self.book.file.is_none() || saved_single {
@@ -445,7 +474,7 @@ impl Studio {
             Page::Solve => self.log("选择引擎并检查当前工程的计算资源"),
             Page::Backend => {
                 self.error.clear();
-                self.log("后端任务由 Slurm 托管。断开或关闭窗口不会取消任务。");
+                self.log("远端任务由独立后端托管。断开或关闭窗口不会取消任务。");
                 self.backend.enter(&self.link.root);
             }
         }
@@ -486,7 +515,10 @@ impl Studio {
         }
     }
     fn copy_history(&mut self) -> Result<()> {
-        check(self.history.reader.can_copy(), "数值快照不包含原工程，可在后端页从相同输入另开任务")?;
+        check(
+            self.history.reader.can_copy(),
+            "数值快照不包含原工程，可在后端页从相同输入另开任务",
+        )?;
         let snapshot = self.history.reader.snapshot().ok_or("请选择一份完整快照")?;
         let Some(dir) = rfd::FileDialog::new()
             .set_title("复制到全新的工程目录")
@@ -558,8 +590,10 @@ impl eframe::App for Studio {
                 "imported":self.import.as_ref().is_some_and(|i|i.preview.is_some()),"import_unit":self.import.as_ref().map(|i| &i.unit),
                 "target":self.solve.target,"caps":self.solve.caps.iter().map(|v|v["available"].clone()).collect::<Vec<_>>(),
                 "active":self.solve.active,"error":self.error,"status":self.notice,"nodes":d.scene["nodes"].as_array().map(|a|a.iter().map(|n|json!([n["id"],n["kind"],n["material"]])).collect::<Vec<_>>())});
-            let p=self.link.root.join("window.json");
-            if doc(&p).ok().as_ref()!=Some(&state){let _=write_json(&p,&state);}
+            let p = self.link.root.join("window.json");
+            if doc(&p).ok().as_ref() != Some(&state) {
+                let _ = write_json(&p, &state);
+            }
         }
         #[cfg(feature = "fixture")]
         if self.link.fixture {

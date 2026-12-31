@@ -2,6 +2,8 @@
 //! filenames are opened. The caller owns the private, canonical task root and
 //! verifies the Slurm receipt, allocation and exit separately.
 use crate::{sha, strict};
+#[path = "../../manifest.rs"]
+mod manifest;
 use serde_json::{json, Value};
 use std::{
     collections::BTreeMap,
@@ -127,11 +129,13 @@ fn layouts(physics: &Value, fp64: bool) -> Result<BTreeMap<String, Layout>, Stri
         .filter(|m| !m.is_empty())
         .ok_or(MONITOR)?;
     let mut items = BTreeMap::new();
-    // Reserve 1 MiB for the result manifest just like local/engine.py.
+    // The v1 backend requires array bytes < 31 MiB, leaving room for result.json.
     let mut budget = RESULT_LIMIT - JSON_LIMIT - 1;
     let mut add = |name, shape: Vec<u64>, dtype, unit, width| -> Result<(), String> {
         let bytes = size(&shape, width)?;
-        budget = budget.checked_sub(bytes).ok_or(LIMIT)?;
+        budget = budget
+            .checked_sub(bytes)
+            .ok_or("BUDGET:普通远端任务的结果数组须小于 31 MiB")?;
         items.insert(
             name,
             Layout {
@@ -159,10 +163,12 @@ fn layouts(physics: &Value, fp64: bool) -> Result<BTreeMap<String, Layout>, Stri
         let axis = mon["axis"].as_u64().filter(|&x| x < 3).ok_or(MONITOR)?;
         let freq = mon["frequencies_hz"].as_array().ok_or(MONITOR)?;
         require(
+            valid_name(name) && ids.insert(name.to_ascii_lowercase()),
+            "BAD_GRID:远端监视面 ID 重复或无效，请避开 AUX、CON、PRN、NUL、COM0–9 和 LPT0–9",
+        )?;
+        require(
             fields(mon, &["id", "kind", "axis", "region", "frequencies_hz"])
                 && mon["kind"] == "spectrum"
-                && valid_name(name)
-                && ids.insert(name.to_ascii_lowercase())
                 && !freq.is_empty()
                 && freq
                     .iter()
@@ -357,6 +363,26 @@ pub(super) fn input_metadata(bundle: &Path, input_sha: &str) -> Result<Value, St
 /// preflight only. The worker rechecks live device and cgroup limits in Slurm.
 pub fn estimate(input: &Value, target: &Value) -> Result<(u64, u64, u64), String> {
     let p = &input["physics"];
+    // Submission policy only. Previously verified history remains readable.
+    require(
+        p["steps"]
+            .as_u64()
+            .is_some_and(|n| (1..=100_000).contains(&n)),
+        "BAD_GRID:普通远端任务限 1–100000 步",
+    )?;
+    let monitors = p["monitors"]
+        .as_array()
+        .filter(|m| (1..=64).contains(&m.len()))
+        .ok_or("UNSUPPORTED:普通远端任务限 1–64 个监视面")?;
+    require(
+        monitors.iter().all(|m| m["id"] != "fixture_only"),
+        "UNSUPPORTED:普通远端保留监视面 ID fixture_only，请在源模型改名并重新准备",
+    )?;
+    // Keep input_metadata readable for history and pending-request lookup.
+    require(
+        input["assets_sha256"].get("fixture_only").is_none(),
+        "UNSUPPORTED:普通远端保留 CAD 网格节点 ID fixture_only，请在源模型改名并重新准备",
+    )?;
     let (gpu, width) = match (target["engine"].as_str(), target["precision"].as_str()) {
         (Some("remote.cpu"), Some("fp32")) => (false, 4_u64),
         (Some("remote.cpu"), Some("fp64")) => (false, 8),
@@ -384,6 +410,7 @@ pub fn estimate(input: &Value, target: &Value) -> Result<(u64, u64, u64), String
     // layouts limits total output bytes before any resource arithmetic.
     // This bounds cells, axis sizes, PML slabs and spectra well within u64.
     let outputs: u64 = layouts(p, width == 8)?.values().map(|a| a.bytes).sum();
+    manifest::preflight(p).map_err(|reason| format!("BUDGET:{reason}"))?;
     let cells = shape.iter().product::<u64>();
     let spectra = outputs - width * 6 * cells;
     let slabs = (0..3)
@@ -836,6 +863,126 @@ pub(crate) mod tests {
         assert_eq!(f.check(&f.result).unwrap_err(), HASH);
         f.result["arrays"][3]["sha256"] = json!(sha(&raw));
         assert!(f.check(&f.result).unwrap_err().contains("非有限"));
+    }
+
+    #[test]
+    fn fixture_marker_is_reserved_for_submission_only() {
+        let f = Fixture::new();
+        let mut input = f.input.clone();
+        for name in ["sample", "fixture_only", "Fixture_only", "fixture_ok"] {
+            input["physics"]["monitors"][0]["id"] = json!(name);
+            let historical = f.check_input(&input).unwrap();
+            for (engine, precision) in [
+                ("remote.cpu", "fp32"),
+                ("remote.cpu", "fp64"),
+                ("remote.gpu", "fp32"),
+            ] {
+                let target = json!({"engine":engine,"precision":precision});
+                let ready = estimate(&historical, &target);
+                if name == "fixture_only" {
+                    assert!(ready.unwrap_err().contains("fixture_only"));
+                } else {
+                    ready.unwrap();
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn upload_rejects_reserved_mesh_keys_without_blocking_historical_input() {
+        let f = Fixture::new();
+        let mut input = f.input.clone();
+        for name in ["lower", "fixture_only", "Fixture_only", "fixture_ok"] {
+            input["assets_sha256"] = json!({"other":sha(b"another mesh")});
+            input["assets_sha256"][name] = json!(sha(b"mesh"));
+            let historical = f.check_input(&input).unwrap();
+            for (engine, precision) in [
+                ("remote.cpu", "fp32"),
+                ("remote.cpu", "fp64"),
+                ("remote.gpu", "fp32"),
+            ] {
+                let target = json!({"engine":engine,"precision":precision});
+                let ready = estimate(&historical, &target);
+                if name == "fixture_only" {
+                    let reason = ready.unwrap_err();
+                    assert!(reason.starts_with("UNSUPPORTED:") && reason.contains("CAD"));
+                    assert!(reason.contains("fixture_only") && reason.contains("改名"));
+                } else {
+                    ready.unwrap();
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn backend_limits_apply_before_upload() {
+        let mut input = Fixture::new().input;
+        let target = json!({"engine":"remote.cpu","precision":"fp32"});
+        let mon = input["physics"]["monitors"][0].clone();
+        for id in ["com0", "LpT0", "COM1", "lpt9"] {
+            input["physics"]["monitors"][0]["id"] = json!(id);
+            assert!(estimate(&input, &target).unwrap_err().contains("监视面 ID"));
+        }
+        input["physics"]["monitors"] = Value::Array(
+            (0..64)
+                .map(|i| {
+                    let mut m = mon.clone();
+                    m["id"] = json!(format!("m{i}"));
+                    m
+                })
+                .collect(),
+        );
+        input["physics"]["steps"] = json!(100_000);
+        assert!(estimate(&input, &target).is_ok());
+        for n in [0, 100_001] {
+            input["physics"]["steps"] = json!(n);
+            assert!(estimate(&input, &target).unwrap_err().contains("100000"));
+        }
+        input["physics"]["steps"] = json!(1);
+        input["physics"]["monitors"]
+            .as_array_mut()
+            .unwrap()
+            .push(mon);
+        assert!(estimate(&input, &target).unwrap_err().contains("64"));
+    }
+
+    #[test]
+    fn manifest_budget_is_independent_of_array_bytes_before_upload() {
+        let mut input = Fixture::new().input;
+        let target = json!({"engine":"remote.cpu","precision":"fp64"});
+        let p = &mut input["physics"];
+        p["boundary"]["cpml_cells"] = json!([0, 0, 0]);
+        p["monitors"][0]["region"] = json!([[0, 1, 1], [0, 1, 1], [0, 1, 1]]);
+        for (n, first, allowed) in [
+            (5, 100_000_000_000_000_u64, true),
+            (50_000, 100_000_000_000_000, true),
+            (60_000, 100_000_000_000_000, false),
+            (60_000, 1, true),
+        ] {
+            let fs: Vec<Value> = (first..first + n).map(Value::from).collect();
+            input["physics"]["monitors"][0]["frequencies_hz"] = Value::Array(fs);
+            let result = estimate(&input, &target);
+            if allowed {
+                assert!(result.is_ok(), "{result:?}");
+            } else {
+                assert!(result.unwrap_err().starts_with("BUDGET:频率"));
+            }
+        }
+    }
+
+    #[test]
+    fn output_budget_matches_preview_on_both_sides_of_31_mib() {
+        let mut input = Fixture::new().input;
+        let target = json!({"engine":"remote.cpu","precision":"fp32"});
+        let p = &mut input["physics"];
+        p["boundary"]["cpml_cells"] = json!([0, 0, 0]);
+        p["monitors"][0]["region"] = json!([[0, 1, 1], [0, 1, 1], [0, 1, 1]]);
+        p["monitors"][0]["frequencies_hz"] = json!([1.0]);
+        // Two 3-vector volumes and one complex 3-vector E/H pair.
+        p["grid"]["shape"] = json!([1_354_406, 1, 1]);
+        assert_eq!(estimate(&input, &target).unwrap().2, (31 << 20) - 16);
+        input["physics"]["grid"]["shape"] = json!([1_354_407, 1, 1]);
+        assert!(estimate(&input, &target).unwrap_err().contains("31 MiB"));
     }
 
     #[test]

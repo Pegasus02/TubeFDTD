@@ -1,0 +1,16 @@
+{
+  "host": "workstation.example.invalid",
+  "port": 2222,
+  "user": null,
+  "fingerprint": "",
+  "workdir": "TubeFDTD_Workbench_03",
+  "python": "python",
+  "gpu_partition": "windows-local",
+  "cpu_partition": "windows-local",
+  "cpu_reserved_gpu": false,
+  "gpu_type": "gpu",
+  "account": null,
+  "mem_mib": 2048,
+  "seconds": 300,
+  "cuda_module": null
+}

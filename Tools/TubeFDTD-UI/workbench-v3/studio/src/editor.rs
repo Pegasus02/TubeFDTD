@@ -10,6 +10,7 @@ mod tests;
 mod validate;
 pub use ops::{apply, place};
 use ops::{index, monitor_id, reference, region, release, shape};
+pub(crate) use validate::valid_monitor_id;
 pub use validate::validate;
 
 #[derive(Default)]
@@ -380,16 +381,21 @@ fn box_size(ui: &mut Ui, g: &mut Value, u: Units, centered: bool) {
     let old = span.clone();
     xyz(ui, "尺寸", &mut span, u);
     if centered {
-        let mut center = json!(std::array::from_fn::<_, 3, _>(|i| lo[i]+0.5*num(&old[i])));
+        let mut center = json!(std::array::from_fn::<_, 3, _>(
+            |i| lo[i] + 0.5 * num(&old[i])
+        ));
         let original = center.clone();
         xyz(ui, "局部中心", &mut center, u);
         for i in 0..3 {
             if span[i] != old[i] || center[i] != original[i] {
-                g["lo_nm"][i] = json!(num(&center[i]) - 0.5*num(&span[i]));
-                g["hi_nm"][i] = json!(num(&center[i]) + 0.5*num(&span[i]));
+                g["lo_nm"][i] = json!(num(&center[i]) - 0.5 * num(&span[i]));
+                g["hi_nm"][i] = json!(num(&center[i]) + 0.5 * num(&span[i]));
             }
         }
-        caption(ui, "修改尺寸时保持中心。源对象位置见「位置、旋转与缩放」的平移量。");
+        caption(
+            ui,
+            "修改尺寸时保持中心。源对象位置见「位置、旋转与缩放」的平移量。",
+        );
         return;
     }
     xyz(ui, "起点", &mut g["lo_nm"], u);

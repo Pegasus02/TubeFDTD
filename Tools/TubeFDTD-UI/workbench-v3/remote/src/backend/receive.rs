@@ -3,18 +3,23 @@
 use super::*;
 use std::collections::BTreeSet;
 
+// Two time-domain fields and six files shared by every backend. Each monitor
+// adds exactly one E/H pair, irrespective of the number of frequencies.
+const REQUIRED: [&str; 8] = [
+    "e.bin",
+    "z0h.bin",
+    "worker.jsonl",
+    "stderr.log",
+    "exit.json",
+    "result.json",
+    "request.json",
+    "bundle/input.json",
+];
+const RESULT_BUDGET: u64 = 32 * MIB;
+const INVENTORY_BUDGET: u64 = 44 * MIB;
+
 fn allowed(name: &str) -> bool {
-    if matches!(
-        name,
-        "e.bin"
-            | "z0h.bin"
-            | "worker.jsonl"
-            | "stderr.log"
-            | "exit.json"
-            | "result.json"
-            | "request.json"
-            | "bundle/input.json"
-    ) {
+    if REQUIRED.contains(&name) {
         return true;
     }
     let Some(id) = name
@@ -34,10 +39,15 @@ fn allowed(name: &str) -> bool {
 
 fn inventory(v: &Value) -> Res<BTreeMap<String, (u64, String)>> {
     let items = v.as_object().ok_or(SHORT)?;
-    guard((10..=136).contains(&items.len()), SHORT)?;
+    guard(
+        (REQUIRED.len() + 2..=REQUIRED.len() + 2 * 64).contains(&items.len()),
+        SHORT,
+    )?;
+    guard(REQUIRED.iter().all(|name| items.contains_key(*name)), SHORT)?;
     let mut files = BTreeMap::new();
     let mut aliases = BTreeSet::new();
-    let mut left = 44 * MIB;
+    let mut left = INVENTORY_BUDGET;
+    let mut result_left = RESULT_BUDGET;
     for (name, spec) in items {
         guard(
             allowed(name) && aliases.insert(name.to_ascii_lowercase()),
@@ -45,25 +55,28 @@ fn inventory(v: &Value) -> Res<BTreeMap<String, (u64, String)>> {
         )?;
         let size = spec[0].as_u64().ok_or(SHORT)?;
         let sum = string(&spec[1])?;
-        guard(size <= 32 * MIB && size <= left, LIMIT)?;
+        // Reject incomplete pairs and oversized output before requesting bytes.
+        // The independent layout and digest checks still run after download.
+        if name.ends_with(".bin") || name == "result.json" {
+            result_left = result_left.checked_sub(size).ok_or(LIMIT)?;
+            if let Some(id) = name.strip_suffix(".e.bin") {
+                guard(items.contains_key(&format!("{id}.h.bin")), SHORT)?;
+            } else if let Some(id) = name.strip_suffix(".h.bin") {
+                guard(items.contains_key(&format!("{id}.e.bin")), SHORT)?;
+            }
+        }
+        let limit = match name.as_str() {
+            "worker.jsonl" | "stderr.log" => 4 * MIB,
+            n if n.ends_with(".bin") => RESULT_BUDGET,
+            _ => MIB,
+        };
+        guard(size <= limit && size <= left, LIMIT)?;
         guard(
             spec.as_array().is_some_and(|v| v.len() == 2) && digest(sum),
             HASH,
         )?;
         left -= size;
         files.insert(name.clone(), (size, sum.to_owned()));
-    }
-    for name in [
-        "e.bin",
-        "z0h.bin",
-        "worker.jsonl",
-        "stderr.log",
-        "exit.json",
-        "result.json",
-        "request.json",
-        "bundle/input.json",
-    ] {
-        guard(files.contains_key(name), SHORT)?;
     }
     Ok(files)
 }
@@ -102,10 +115,36 @@ fn action(base: &Path, dir: &Path, name: &str, size: u64, sum: &str) -> Res<Opti
     Ok(Some(format!("get {name} {name}\n")))
 }
 
-fn validate(dir: &Path, r: &Value, files: &BTreeMap<String, (u64, String)>) -> Res<()> {
+fn same_job(task: &Value, exit: &Value) -> bool {
+    task["job_id"].as_str().is_some_and(|id| !id.trim().is_empty() && !id.contains(char::is_control))
+        && exit["job_id"] == task["job_id"]
+        && exit["run_id"] == task["task_id"]
+        // Older receipts lack some scheduler attributes. A supplied value
+        // must agree with the actual launch, even when a job ID was reused.
+        && ["submit_time", "start_time"].iter().all(|&k| task.get(k).is_none_or(|value| value == &exit[k]))
+        && ["engine", "precision"].iter().all(|&k| exit.get(k).is_none_or(|value| value == &task[k]))
+        && task.get("node").is_none_or(|node| node.as_str().and_then(|n| n.split('.').next()) == exit["node"].as_str())
+}
+
+fn validate(
+    dir: &Path,
+    r: &Value,
+    files: &BTreeMap<String, (u64, String)>,
+    quarantine: Option<&Path>,
+) -> Res<()> {
     let bundle = folder(dir, "bundle")?;
     for (name, (size, sum)) in files {
-        matches_file(&dir.join(name), *size, sum)?;
+        let p = dir.join(name);
+        if let Err(error) = matches_file(&p, *size, sum) {
+            // Only isolate complete corrupt staging files. Partial files can
+            // be resumed, and the caller handles verified copies as a unit.
+            if let Some(base) = quarantine {
+                if fs::symlink_metadata(&p).is_ok_and(|m| m.is_file() && m.len() >= *size) {
+                    isolate(&p, base)?;
+                }
+            }
+            return Err(error);
+        }
     }
     let task = &r["task"];
     let req = strict(&read(&dir.join("request.json"), MIB)?)?;
@@ -131,8 +170,7 @@ fn validate(dir: &Path, r: &Value, files: &BTreeMap<String, (u64, String)>) -> R
             && exit["launch_exit"] == 0
             && exit["preflight_exit"] == 0
             && exit["state"] == "exported"
-            && exit["job_id"] == task["job_id"]
-            && exit["run_id"] == task["task_id"]
+            && same_job(task, &exit)
             && exit["input_sha256"] == task["input_sha256"]
             && exit["eps_sha256"] == task["eps_sha256"]
             && exit["result_sha256"] == files["result.json"].1,
@@ -206,7 +244,7 @@ impl Session<'_> {
         let target = base.join("verified");
         if target.try_exists().map_err(io)? {
             let existing = folder(&base, "verified")?;
-            if let Err(error) = validate(&existing, &r, &files) {
+            if let Err(error) = validate(&existing, &r, &files, None) {
                 isolate(&existing, &base)?;
                 return Err(format!("{error}，已隔离旧副本，请再次取回"));
             }
@@ -237,16 +275,7 @@ impl Session<'_> {
             if batch != preamble {
                 self.link.transfer(&stage, &batch, true)?
             }
-            for (name, (size, sum)) in &files {
-                let p = stage.join(name);
-                if let Err(error) = matches_file(&p, *size, sum) {
-                    if fs::symlink_metadata(&p).is_ok_and(|m| m.is_file() && m.len() >= *size) {
-                        isolate(&p, &base)?;
-                    }
-                    return Err(error);
-                }
-            }
-            validate(&stage, &r, &files)?;
+            validate(&stage, &r, &files, Some(&base))?;
             persist(&stage, "verification.json", &r)?;
             fs::rename(&stage, &target).map_err(io)?;
             r["resumed_files"] = json!(resumed);
@@ -269,7 +298,7 @@ fn verified_optical_exchange() {
         let receipt =
             strict(&std::fs::read(base.join(format!("receipt_{tag}.json"))).unwrap()).unwrap();
         let files = inventory(&receipt["files"]).unwrap();
-        validate(&dir, &receipt, &files).unwrap();
+        validate(&dir, &receipt, &files, None).unwrap();
         let sha = receipt["task"]["input_sha256"].as_str().unwrap();
         let input = verify::input(&dir.join("bundle"), sha).unwrap();
         let model = strict(input["optical_scene"].as_str().unwrap().as_bytes()).unwrap();
@@ -278,4 +307,71 @@ fn verified_optical_exchange() {
         verify::estimate(&input, &receipt["task"]).unwrap();
         assert_eq!(input["physics"], model["physics"]);
     }
+}
+
+#[test]
+#[ignore = "run backend/windows/test_winqueue.py with TUBE_WINDOWS_FIXTURE first"]
+fn verified_windows_fetch() {
+    let root = PathBuf::from(std::env::var_os("TUBE_WINDOWS_FIXTURE").unwrap());
+    let receipt = strict(&read(&root.join("fetch.json"), MIB).unwrap()).unwrap();
+    let task = &receipt["task"];
+    let id = string(&task["task_id"]).unwrap();
+    let backend = string(&task["backend_id"]).unwrap();
+    assert!(uuid(id) && uuid(backend));
+    assert!(string(&task["job_id"]).unwrap().starts_with("win-"));
+    let dir = root
+        .join("backend-v1")
+        .join(backend)
+        .join(id)
+        .join("verified");
+    let files = inventory(&receipt["files"]).unwrap();
+    validate(&dir, &receipt, &files, None).unwrap();
+    let mut stale = receipt.clone();
+    stale["task"]["job_id"] = json!("win-wrong");
+    assert!(validate(&dir, &stale, &files, None).is_err());
+}
+
+#[test]
+fn inventory_rejects_partial_monitors_and_oversize_before_transfer() {
+    let mut files = json!({});
+    for name in REQUIRED.into_iter().chain(["out.e.bin", "out.h.bin"]) {
+        files[name] = json!([1, sha(b"x")]);
+    }
+    files["e.bin"][0] = json!(RESULT_BUDGET - 4);
+    assert!(inventory(&files).is_ok());
+    files["result.json"][0] = json!(2);
+    assert_eq!(inventory(&files).unwrap_err(), LIMIT);
+    files["result.json"][0] = json!(1);
+    files["worker.jsonl"][0] = json!(4 * MIB + 1);
+    assert_eq!(inventory(&files).unwrap_err(), LIMIT);
+    files["worker.jsonl"][0] = json!(1);
+    files["other.h.bin"] = files["out.h.bin"].clone();
+    files.as_object_mut().unwrap().remove("out.h.bin");
+    assert_eq!(inventory(&files).unwrap_err(), SHORT);
+}
+
+#[test]
+fn job_identity_binds_supplied_scheduler_fields_to_exit() {
+    let task = json!({"task_id":"run","job_id":"win-a","node":"host.example",
+        "submit_time":"a","start_time":"b","engine":"remote.cpu","precision":"fp32"});
+    let exit = json!({"run_id":"run","job_id":"win-a","node":"host",
+        "submit_time":"a","start_time":"b","engine":"remote.cpu","precision":"fp32"});
+    assert!(same_job(&task, &exit));
+    for key in [
+        "job_id",
+        "node",
+        "submit_time",
+        "start_time",
+        "engine",
+        "precision",
+    ] {
+        let mut stale = task.clone();
+        stale[key] = json!("stale");
+        assert!(!same_job(&stale, &exit), "accepted {key}");
+    }
+    let legacy = json!({"task_id":"run","job_id":"123"});
+    let mut old_exit = json!({"run_id":"run","job_id":"123"});
+    assert!(same_job(&legacy, &old_exit));
+    old_exit["job_id"] = json!(123);
+    assert!(!same_job(&legacy, &old_exit));
 }

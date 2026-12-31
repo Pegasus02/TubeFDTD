@@ -58,7 +58,10 @@ pub fn init(ctx: &Context) {
     }
     // A missing CJK face must not leave egui without its named heading family.
     let fallback = fonts.families[&FontFamily::Proportional].clone();
-    fonts.families.entry(FontFamily::Name("标题".into())).or_insert(fallback);
+    fonts
+        .families
+        .entry(FontFamily::Name("标题".into()))
+        .or_insert(fallback);
     ctx.set_fonts(fonts);
     ctx.set_theme(Theme::Light);
     ctx.set_visuals(Visuals::light());

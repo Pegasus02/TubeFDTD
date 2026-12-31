@@ -1,0 +1,2 @@
+# Optional Windows v1 SSH endpoint and instance initialization only.
+asyncssh==2.26.0

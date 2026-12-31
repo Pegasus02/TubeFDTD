@@ -78,10 +78,7 @@ fn validate(raw: &str) -> R<Value> {
     if matches!(op, "preflight" | "launch" | "capabilities") {
         guard(!remote(&q), "OWNER:远端提交和控制只开放独立后端 v1 接口")?;
         guard(
-            matches!(
-                s(&b["target"]["engine"]),
-                "local.cpu" | "local.gpu"
-            ),
+            matches!(s(&b["target"]["engine"]), "local.cpu" | "local.gpu"),
             bad,
         )?;
     }
@@ -206,8 +203,10 @@ fn check_input(root: &Path, b: &Value) -> R<()> {
     guard(
         digest(&data) == b["input_sha256"]
             && match v.get("optical_scene") {
-                Some(value) => source.get("optics").is_some() &&
-                    value.as_str().is_some_and(|s| s.as_bytes() == scene),
+                Some(value) => {
+                    source.get("optics").is_some()
+                        && value.as_str().is_some_and(|s| s.as_bytes() == scene)
+                }
                 None => source.get("optics").is_none(),
             }
             && digest(&scene) == v["scene_sha256"]
@@ -476,7 +475,10 @@ impl Hub {
                 });
                 record["seq"] = json!(*next + 1);
                 record["at_ms"] = json!(now());
-                self.journal.entry(rid.into()).or_default().append(&log, &record)?;
+                self.journal
+                    .entry(rid.into())
+                    .or_default()
+                    .append(&log, &record)?;
                 *next += 1;
                 Ok(())
             });
@@ -493,8 +495,11 @@ impl Hub {
         }
         audit["op"] = json!(op);
         audit["at_ms"] = json!(now());
-        if !matches!(op,"history" | "read") {
-            if let Err(err) = self.activity.append(&self.root.join("activity.jsonl"), &audit) {
+        if !matches!(op, "history" | "read") {
+            if let Err(err) = self
+                .activity
+                .append(&self.root.join("activity.jsonl"), &audit)
+            {
                 e["body"]["log_error"] = json!(err);
             }
         }
@@ -559,7 +564,7 @@ mod tests {
         let d = run_dir(root, ID).unwrap();
         fs::create_dir(&d).unwrap();
         let owner = json!({"op":"launch","body":{"run_id":ID,"target":{"engine":"remote.cpu"}}});
-        fs::write(d.join("owner.json"),owner.to_string()).unwrap();
+        fs::write(d.join("owner.json"), owner.to_string()).unwrap();
         for op in ["query", "cancel", "resume", "read"] {
             let q = json!({"v":2,"id":format!("req_{ID}"),"op":op,"body":{"run_id":ID}});
             hub.send(q.to_string()).unwrap();
@@ -572,15 +577,19 @@ mod tests {
                 thread::sleep(Duration::from_millis(10));
             }
             let result = result.unwrap();
-            assert_eq!(result["type"],"error");
-            if op != "read" {assert_eq!(result["body"]["code"],"OWNER");}
+            assert_eq!(result["type"], "error");
+            if op != "read" {
+                assert_eq!(result["body"]["code"], "OWNER");
+            }
         }
-        assert_eq!(fs::read_dir(&d).unwrap().count(),1);
+        assert_eq!(fs::read_dir(&d).unwrap().count(), 1);
         assert!(!root.join("remote").exists());
     }
     #[test]
     fn b08_four_engines_offline_when_requested() {
-        let Some(base) = std::env::var_os("TUBE_B08_REPLAY") else { return; };
+        let Some(base) = std::env::var_os("TUBE_B08_REPLAY") else {
+            return;
+        };
         let base = PathBuf::from(base).canonicalize().unwrap();
         let records = history(&base, &HashSet::new()).unwrap();
         let mut engines = HashSet::new();
@@ -597,7 +606,10 @@ mod tests {
             engines.insert(engine);
             eprintln!("B08 verified offline {engine} {id}");
         }
-        assert_eq!(engines, HashSet::from(["local.cpu","local.gpu","remote.cpu","remote.gpu"]));
+        assert_eq!(
+            engines,
+            HashSet::from(["local.cpu", "local.gpu", "remote.cpu", "remote.gpu"])
+        );
     }
     #[test]
     fn owner_must_match() {

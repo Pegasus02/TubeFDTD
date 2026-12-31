@@ -1,3 +1,4 @@
+use super::capabilities::{precisions, queue_labels, queue_notice, reservation, Modes, Target};
 use super::*;
 
 fn summary(ui: &mut Ui, title: &str, value: &Value) {
@@ -6,30 +7,6 @@ fn summary(ui: &mut Ui, title: &str, value: &Value) {
         let s = describe(value);
         ui.add(Label::new(&s).truncate()).on_hover_text(&s);
     });
-}
-fn state(v: &Value) -> String {
-    let value = describe(v);
-    match value.as_str() {
-        "PENDING" => "排队中",
-        "RUNNING" => "运行中",
-        "COMPLETING" => "收尾中",
-        "COMPLETED" => "已完成",
-        "CANCELLED" => "已取消",
-        "TIMEOUT" => "已超时",
-        "FAILED" => "失败",
-        "UNKNOWN" => "待核实",
-        "NOT_SUBMITTED" => "未提交",
-        "SUBMITTED" => "已提交",
-        "unavailable" => "无结果",
-        "verified" => "已核验",
-        "failed" => "未通过",
-        "pending" => "待核验",
-        "cancel_requested" => "已请求取消",
-        "cancel_pending" => "取消回执待核实",
-        "none" => "无",
-        _ => &value,
-    }
-    .into()
 }
 fn engine_label(task: &Value) -> String {
     format!(
@@ -42,12 +19,21 @@ fn engine_label(task: &Value) -> String {
         describe(&task["precision"]).to_uppercase()
     )
 }
+
+fn scheduler_label(task: &Value) -> String {
+    if !finished(task) && terminal_state(task) {
+        format!("等待最终记账（{}）", describe(&task["slurm"]))
+    } else {
+        state(&task["slurm"])
+    }
+}
+
 fn why(op: &str) -> &'static str {
     match op {
         "pair" => "确认主机、账户与后端身份",
         "submit" => "提交新任务",
         "clone" => "从相同输入另开任务",
-        "cancel" => "取消当前 Slurm 作业",
+        "cancel" => "取消当前作业",
         "forget" => "仅移除本机配对",
         "revoke" => "在服务器撤销本机权限",
         _ => "核对后端操作",
@@ -58,6 +44,22 @@ impl Studio {
     pub(crate) fn backend_page(&mut self, ui: &mut Ui) {
         let root = &self.link.root;
         let b = &mut self.backend;
+        if cfg!(windows) {
+            centered(ui, 1190., |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.selectable_value(&mut b.large.selected, false, "普通工程");
+                    ui.selectable_value(&mut b.large.selected, true, "大规模求解");
+                    if b.large.selected {
+                        ui.label(note("固定整圆对照  ·  仅收取摘要"));
+                    }
+                });
+                ui.separator();
+            });
+            if b.large.selected {
+                b.large.show(ui);
+                return;
+            }
+        }
         let busy = b.flight.is_some();
         let dipole = self.has_draft && optics::dipole(&self.book.draft.scene);
         let mut prepare = false;
@@ -88,7 +90,7 @@ impl Studio {
                             b.resources(ui);
                         }
                         if b.online {
-                            prepare = b.submission(ui, self.has_draft, self.prepared.as_ref(), self.link.busy("prepare"), dipole);
+                            prepare = b.submission(ui, self.has_draft, self.prepared.as_ref(), self.link.busy("prepare"), dipole, &self.book.draft.scene["physics"]);
                         }
                         let ui = &mut cols[1];
                         if !b.pending.is_empty() {
@@ -152,8 +154,13 @@ impl Backend {
                 summary(ui, "客户端", &identity["client_id"]);
             }
             if identity["status"] == "pending" {
-                ui.colored_label(AMBER,"请在已核验的独立 SSH 终端核对客户端编号，批准后点击连接。");
-                ui.monospace(format!("~/TubeFDTD_Workbench_03/bin/tubectl approve {}", id.as_deref().unwrap_or("")));
+                ui.colored_label(AMBER,"请独立核对后端和客户端编号，按实际平台批准后点击连接。");
+                if let Some(client) = &id {
+                    ui.label("Slurm 登录节点 · 已核验的独立 SSH 终端");
+                    ui.monospace(format!("tubectl approve {client}"));
+                    ui.label("Windows 工作站 · 后端发行目录");
+                    ui.monospace(format!("python -I -B -X utf8 tubectl.py approve {client}"));
+                }
             }
             ui.horizontal_wrapped(|ui| {
                 if self.online {
@@ -189,20 +196,32 @@ impl Backend {
         if c.is_null() {
             return;
         }
+        let (queue_title, quota_label) = queue_labels(c);
         card().show(ui, |ui| {
             ui.set_min_width(ui.available_width());
             ui.horizontal_wrapped(|ui| {
-                ui.label(h("Slurm 资源", 17.));
+                ui.label(h(queue_title, 17.));
                 ui.label(describe(&c["partition"]));
-                if c["available"] == true {
+                if c["available"] == true && Modes::read(c).any() {
                     ui.colored_label(OK, "可申请");
+                } else if c["available"] == true {
+                    ui.colored_label(AMBER, "没有可用精度，请刷新资源");
+                } else if c["reason"]
+                    .as_str()
+                    .is_some_and(|r| r.split_whitespace().next() == Some("QUEUE_REVIEW"))
+                {
+                    ui.colored_label(AMBER, "队列待核查");
                 } else {
                     ui.colored_label(AMBER, format!("暂不可用  {}", describe(&c["reason"])));
                 }
             });
+            if let Some(message) = queue_notice(c) {
+                ui.colored_label(AMBER, message);
+            }
             ui.label(format!(
-                "GPU {}  ·  配额 {}，占用 {}，可用 {}",
+                "GPU {}  ·  {} {}，占用 {}，可用 {}",
                 describe(&c["gpu_type"]),
+                quota_label,
                 describe(&c["quota"]),
                 describe(&c["active"]),
                 describe(&c["remaining"])
@@ -214,9 +233,12 @@ impl Backend {
                 describe(&c["mem_mib"]),
                 describe(&c["seconds"])
             ));
-            ui.label(note(
-                "CPU 支持 FP32 / FP64，GPU 支持 FP32。两者均预留一张卡，实际设备由计算节点复核。",
-            ));
+            ui.label(note(format!(
+                "CPU {}  ·  GPU {}  ·  {}",
+                precisions(c, "cpu"),
+                precisions(c, "gpu"),
+                reservation(c)
+            )));
             ui.collapsing("节点、队列与能力明细", |ui| {
                 ScrollArea::vertical()
                     .id_salt("backend:caps")
@@ -234,6 +256,7 @@ impl Backend {
         prepared: Option<&Prepared>,
         checking: bool,
         dipole: bool,
+        physics: &Value,
     ) -> bool {
         let mut prepare = false;
         card().show(ui,|ui| {
@@ -251,18 +274,46 @@ impl Backend {
             };
             ui.label(note(format!("输入 {}  ·  ε {}", short(&p.meta["input_sha256"]), short(&p.meta["eps_sha256"]))));
             ui.horizontal_wrapped(|ui| {
-                ui.selectable_value(&mut self.cpu,false,"GPU");
-                if ui.selectable_value(&mut self.cpu,true,"CPU").changed() && dipole { self.fp64 = true; }
-                if !self.cpu {self.fp64 = false;}
+                let modes = Modes::read(&self.caps);
+                self.target = modes.select(self.target, dipole);
+                let Some(target) = self.target.as_mut() else {
+                    ui.colored_label(AMBER, "请刷新资源，核对可用引擎和精度。");
+                    return;
+                };
+                ui.add_enabled_ui(modes.gpu, |ui| {
+                    ui.selectable_value(target, Target::Gpu32, "GPU");
+                });
+                ui.add_enabled_ui(modes.cpu32 || modes.cpu64, |ui| {
+                    if ui.selectable_label(*target != Target::Gpu32, "CPU").clicked()
+                        && *target == Target::Gpu32
+                    {
+                        *target = modes.cpu(dipole);
+                    }
+                });
                 ui.separator();
-                ui.selectable_value(&mut self.fp64,false,"FP32");
-                if self.cpu {ui.selectable_value(&mut self.fp64,true,"FP64");}
-                if ui.add_enabled(self.caps["available"] == true, primary("提交新任务")).on_disabled_hover_text("请刷新资源并核对配额").clicked() {
+                if *target == Target::Gpu32 {
+                    ui.add_enabled_ui(modes.gpu, |ui| {
+                        ui.selectable_value(target, Target::Gpu32, "FP32");
+                    });
+                } else {
+                    ui.add_enabled_ui(modes.cpu32, |ui| {
+                        ui.selectable_value(target, Target::Cpu32, "FP32");
+                    });
+                    ui.add_enabled_ui(modes.cpu64, |ui| {
+                        ui.selectable_value(target, Target::Cpu64, "FP64");
+                    });
+                }
+                let ready = target.prepared_submission_ready(&self.caps, physics, &p.assets_sha256);
+                if ui.add_enabled(ready.is_ok(), primary("提交新任务")).clicked() {
                     self.confirm = Some(("submit".into(),json!({
                         "request_id":uuid(),"bundle":p.meta["bundle"],"input_sha256":p.meta["input_sha256"],
-                        "engine":if self.cpu {"remote.cpu"} else {"remote.gpu"},
-                        "precision":if self.fp64 {"fp64"} else {"fp32"}
+                        "engine":target.engine(), "precision":target.precision()
                     })));
+                }
+                if let Err(reason) = ready {
+                    ui.colored_label(AMBER, reason);
+                } else if let Ok(Some(warning)) = ready {
+                    ui.colored_label(AMBER, warning);
                 }
             });
             ui.label(note("发送数值输入和电边介质。FDTD 导入工程还会发送交换 JSON、兼容选择和修改后的参数。请仅提交已授权的脱敏模型。"));
@@ -306,17 +357,42 @@ impl Backend {
                     self.send(root, "list", json!({}));
                 }
             });
+            if self.list_limited {
+                ui.colored_label(AMBER, "列表超出读取限制。请按任务 UUID 查询或升级后端。");
+            }
+            if self.identity["client_id"].is_string() {
+                ui.horizontal_wrapped(|ui| {
+                    ui.add(
+                        TextEdit::singleline(&mut self.lookup)
+                            .hint_text("任务 UUID")
+                            .desired_width(240.),
+                    );
+                    let id = self.lookup.trim().to_ascii_lowercase();
+                    let valid = id.len() == 36
+                        && id.bytes().enumerate().all(|(i, c)| match i {
+                            8 | 13 | 18 | 23 => c == b'-',
+                            _ => c.is_ascii_hexdigit(),
+                        });
+                    if ui
+                        .add_enabled(valid, Button::new("按编号查询"))
+                        .on_disabled_hover_text("填写完整的任务 UUID")
+                        .clicked()
+                    {
+                        self.send(root, "status", json!({"task_id":id}));
+                    }
+                });
+            }
             if !self.damaged.is_empty() {
                 ui.colored_label(
                     AMBER,
                     format!(
-                        "{} 条记录不完整，已隔离。请在终端核查。",
+                        "{} 条记录未列入任务列表，请在终端核查。",
                         self.damaged.len()
                     ),
                 )
                 .on_hover_text(json!(&self.damaged).to_string());
             }
-            if self.tasks.is_empty() {
+            if self.tasks.is_empty() && !self.list_limited {
                 ui.label(note(if self.online {
                     "还没有后端任务。"
                 } else {
@@ -334,7 +410,7 @@ impl Backend {
                             "{}  ·  {}  ·  {}  ·  {}",
                             describe(&task["job_id"]),
                             engine_label(task),
-                            state(&task["slurm"]),
+                            scheduler_label(task),
                             short(&task["task_id"])
                         );
                         if row(ui, &label, self.selected["task_id"] == task["task_id"])
@@ -352,6 +428,10 @@ impl Backend {
     }
     fn details(&mut self, ui: &mut Ui, root: &Path) {
         let t = self.selected.clone();
+        let done = finished(&t);
+        let has_control = t["control"]
+            .as_str()
+            .is_some_and(|c| !matches!(c, "" | "none"));
         let attached = self.attached.is_some() && self.attached.as_deref() == t["task_id"].as_str();
         let args = json!({"task_id":t["task_id"]});
         card().show(ui, |ui| {
@@ -368,17 +448,21 @@ impl Backend {
             summary(ui, "任务", &t["task_id"]);
             ui.label(format!(
                 "调度 {}  ·  求解退出码 {}  ·  结果 {}",
-                state(&t["slurm"]),
+                scheduler_label(&t),
                 describe(&t["solver_exit"]),
                 state(&t["integrity"])
             ));
-            if t["control"].is_string() && t["control"] != "none" {
+            // A cancel request can race with successful completion. Once
+            // terminal, keep it in history without overriding the outcome.
+            if has_control && !done {
                 ui.colored_label(AMBER, state(&t["control"]));
             }
             if t["evidence"] != "confirmed" {
                 ui.colored_label(AMBER, format!("调度核验  ·  {}", describe(&t["evidence"])));
             }
-            if t["error"].as_str().is_some_and(|s| !s.is_empty()) {
+            if t["error"].as_str().is_some_and(|s| !s.is_empty())
+                && !(t["slurm"] == "CANCELLED" && t["error"] == "CANCELLED")
+            {
                 ui.colored_label(BAD, format!("后端诊断  ·  {}", describe(&t["error"])));
             }
             if let (Some(step), Some(total)) = (t["step"].as_u64(), t["total"].as_u64()) {
@@ -392,7 +476,7 @@ impl Backend {
                     if ui.button("断开任务").clicked() {
                         self.send(root, "detach", args.clone());
                     }
-                    if !finished(&t) {
+                    if !done {
                         ui.checkbox(&mut self.follow, "自动刷新");
                     }
                 } else if ui.add(primary("接入任务")).clicked() {
@@ -402,13 +486,22 @@ impl Backend {
                     self.send(root, "status", args.clone());
                 }
                 if ui
-                    .add_enabled(t["integrity"] == "verified", Button::new("收取并查看"))
-                    .on_disabled_hover_text("等待远端退出并完成核验")
+                    .add_enabled(can_fetch(&t), Button::new("收取并查看"))
+                    .on_disabled_hover_text(if done {
+                        "任务已结束，没有可收取的已核验结果"
+                    } else {
+                        "等待远端退出并完成核验"
+                    })
                     .clicked()
                 {
                     self.send(root, "fetch", args.clone());
                 }
-                if ui.button("另开任务").clicked() {
+                let can_clone = self.online && Target::can_clone(&self.caps, &t);
+                if ui
+                    .add_enabled(can_clone, Button::new("另开任务"))
+                    .on_disabled_hover_text("请刷新资源，确认原引擎和精度可用")
+                    .clicked()
+                {
                     self.confirm = Some((
                         "clone".into(),
                         json!({"request_id":uuid(),"task_id":t["task_id"]}),
@@ -416,10 +509,16 @@ impl Backend {
                 }
                 if ui
                     .add_enabled(
-                        attached && !finished(&t) && cancel_args(&t).is_ok(),
+                        attached && cancel_args(&t).is_ok(),
                         Button::new(RichText::new("取消作业").color(BAD)),
                     )
-                    .on_disabled_hover_text("需先接入可控制的在途任务")
+                    .on_disabled_hover_text(if done {
+                        "任务已结束，无需取消"
+                    } else if terminal_state(&t) {
+                        "等待最终记账，当前无法取消"
+                    } else {
+                        "需先接入可控制的在途任务"
+                    })
                     .clicked()
                 {
                     if let Ok(payload) = cancel_args(&t) {
@@ -428,6 +527,9 @@ impl Backend {
                 }
             });
             ui.collapsing("请求、时间与输入摘要", |ui| {
+                if has_control {
+                    summary(ui, "控制记录", &t["control"]);
+                }
                 for (label, k) in [
                     ("请求", "request_id"),
                     ("提交", "submit_time"),
@@ -510,7 +612,7 @@ impl Backend {
                         ui.colored_label(
                             BAD,
                             format!(
-                                "将向 Slurm 请求停止作业 {}，不支持原地恢复。",
+                                "将向后端请求停止作业 {}，不支持原地恢复。",
                                 describe(&args["job_id"])
                             ),
                         );
@@ -526,14 +628,10 @@ impl Backend {
                         ));
                     }
                     _ => {
-                        let retry = self
-                            .pending
-                            .iter()
-                            .any(|p| p["request_id"] == args["request_id"]);
-                        if retry {
+                        if self.is_pending(&args) {
                             ui.label("沿用原请求与不可变输入，后端将先检查是否已受理。");
                         } else {
-                            ui.label("将占用一份已授权的 Slurm 资源，创建独立的新作业。");
+                            ui.label("将使用已授权的后端资源，创建独立的新作业。");
                         }
                         if op == "submit" {
                             ui.colored_label(AMBER, "导入工程将附带原始交换 JSON 和兼容选择，不含 .fsp。请确认已获授权并完成脱敏。");

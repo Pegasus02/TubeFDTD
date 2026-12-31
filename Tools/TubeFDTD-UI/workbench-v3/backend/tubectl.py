@@ -14,10 +14,16 @@ from service import handle
 
 
 def parse():
-    p = argparse.ArgumentParser(prog="tubectl", description="TubeFDTD v1 • user-owned Slurm backend")
+    label = "Windows workstation queue" if os.name == "nt" else "user-owned Slurm backend"
+    p = argparse.ArgumentParser(prog="tubectl", description=f"TubeFDTD v1 • {label}")
     commands = p.add_subparsers(dest="op", required=True)
-    for op in ("hello","clients","audit","doctor","capabilities","list","rpc"):
+    for op in ("hello","clients","audit","doctor","capabilities","rpc"):
         commands.add_parser(op)
+    catalog = commands.add_parser("list", help="完整列表超过限额时请使用 --page-size")
+    catalog.add_argument("--page-size", type=int, default=argparse.SUPPRESS,
+                         help="每页 1–512 条，响应 next 非空时可继续读取")
+    catalog.add_argument("--after", default=argparse.SUPPRESS,
+                         help="与 --page-size 一起使用，原样传入上一页的 next")
     for op in ("approve","deny"):
         commands.add_parser(op).add_argument("client_id")
     audit = commands.add_parser("check", help="验证 tube-optics/1 或便携工程并列出近似")
@@ -70,12 +76,15 @@ def optical_file(file, dest=None, options=()):
     with tempfile.TemporaryDirectory(dir=private(ROOT/"staging"), prefix="read_") as tmp:
         name=Path(tmp)/"input.json"
         save(name,read(file.absolute(),8*MIB))
-        args=[str(HOME/scheduler.PYTHON),"-I","-B","-X","utf8",str(RELEASE/"local/optics.py"),
+        python = scheduler.PYTHON if os.name == "nt" else str(HOME/scheduler.PYTHON)
+        env = dict(os.environ) if os.name == "nt" else {"PATH": "/usr/bin:/bin"}
+        env.update(HOME=str(HOME), OPENBLAS_NUM_THREADS="1", OMP_NUM_THREADS="1")
+        args=[python,"-I","-B","-X","utf8",str(RELEASE/"local/optics.py"),
               "prepare" if dest else "check", str(name),*options]
         if dest:
             args+=["--out",str(dest)]
         proc=subprocess.run(args,stdin=subprocess.DEVNULL,cwd=tmp,capture_output=True,timeout=30,
-                            env=dict(HOME=str(HOME),PATH="/usr/bin:/bin",OPENBLAS_NUM_THREADS="1",OMP_NUM_THREADS="1"))
+                            env=env)
         require(proc.returncode in (0,3) and len(proc.stdout)<=4*MIB,"UNSUPPORTED")
         return decode(proc.stdout)
 

@@ -564,7 +564,8 @@ mod tests {
     // Synthetic SSH wire-format fixture with public bytes 0..31. No live host.
     const HOST: &str = "cluster.example.invalid";
     const PIN: &str = "SHA256:ZkAslGjFiUHdGf/WUL8rQvkib4PTvQatUV0OUQSncCA";
-    const PUB: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f";
+    const PUB: &str =
+        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f";
 
     fn test_server() -> Ssh {
         Ssh {

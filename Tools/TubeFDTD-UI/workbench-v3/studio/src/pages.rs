@@ -12,8 +12,11 @@ impl Studio {
         {
             return;
         }
-        let hit = |k| ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, k)
-            || i.consume_key(Modifiers::CTRL, k));
+        let hit = |k| {
+            ctx.input_mut(|i| {
+                i.consume_key(Modifiers::COMMAND, k) || i.consume_key(Modifiers::CTRL, k)
+            })
+        };
         if hit(Key::N) {
             self.ask(Intent::Demo)
         }
@@ -75,7 +78,12 @@ impl Studio {
                 if self.page == Page::Home {
                     ui.separator();
                     ui.label(note("三维仿真工作台"));
-                    if self.backend.call.is_some() && ui.link("远端后端与任务 →").on_hover_text("Ctrl+4").clicked() {
+                    if self.backend.call.is_some()
+                        && ui
+                            .link("远端后端与任务 →")
+                            .on_hover_text("Ctrl+4")
+                            .clicked()
+                    {
                         self.switch(Page::Backend);
                     }
                 } else {
@@ -121,7 +129,9 @@ impl Studio {
                         (Page::Results, "结果", "Ctrl+3"),
                         (Page::Backend, "后端", "Ctrl+4"),
                     ] {
-                        if page == Page::Backend && self.backend.call.is_none() { continue; }
+                        if page == Page::Backend && self.backend.call.is_none() {
+                            continue;
+                        }
                         let on = self.page == page;
                         let r = ui
                             .add_enabled(
@@ -191,7 +201,11 @@ impl Studio {
                             ui.add(
                                 Label::new(
                                     RichText::new(s)
-                                        .color(if self.error.is_empty() && !grid_warning { FADE } else { color })
+                                        .color(if self.error.is_empty() && !grid_warning {
+                                            FADE
+                                        } else {
+                                            color
+                                        })
                                         .size(13.),
                                 )
                                 .truncate(),
@@ -241,9 +255,11 @@ impl Studio {
                     self.toolbar(ui, wide);
                 });
             if self.book.draft.scene.get("optics").is_some() {
-                TopBottomPanel::top("exchange access").frame(line()).show(ctx, |ui| {
-                    self.optics_status(ui);
-                });
+                TopBottomPanel::top("exchange access")
+                    .frame(line())
+                    .show(ctx, |ui| {
+                        self.optics_status(ui);
+                    });
             }
             if wide && self.tree {
                 SidePanel::left("scene")
@@ -609,7 +625,11 @@ impl Studio {
                                     }
                                 });
                                 ui.horizontal_wrapped(|ui| {
-                                    if ui.link("导入 FDTD 光学工程 →").on_hover_text("选择导出的 JSON 文件").clicked() {
+                                    if ui
+                                        .link("导入 FDTD 光学工程 →")
+                                        .on_hover_text("选择导出的 JSON 文件")
+                                        .clicked()
+                                    {
                                         self.pick_open()
                                     }
                                     ui.separator();
@@ -739,7 +759,14 @@ impl Studio {
                     ("@materials", "材料与单位"),
                     ("@grid", "计算域与网格"),
                     ("@boundary", "边界条件"),
-                    ("@source", if optics::dipole(&d.scene) { "电偶极" } else { "点激励" }),
+                    (
+                        "@source",
+                        if optics::dipole(&d.scene) {
+                            "电偶极"
+                        } else {
+                            "点激励"
+                        },
+                    ),
                 ] {
                     if key == "@assembly" && d.scene["assembly"].is_null() {
                         continue;
@@ -819,8 +846,11 @@ impl Studio {
                     ui.label(note("独立后端  ·  已收取"));
                 }
                 for item in self.history.fetched.clone() {
-                    let label = format!("作业 {}  ·  {}", item["job_id"].as_str().unwrap_or("—"), short(&item["task_id"]));
-                    if row(ui, &label, item["task_id"] == self.history.id).clicked() {
+                    let label = format!("作业 {}  ·  {} / {}", item["job_id"].as_str().unwrap_or("—"),
+                        short(&item["backend_id"]), short(&item["task_id"]));
+                    let selected = item["task_id"] == self.history.id && item["manifest"].as_str()
+                        .is_some_and(|p| self.history.manifest == self.link.root.join(p));
+                    if row(ui, &label, selected).clicked() {
                         if let Err(e) = self.open_fetched(&item) {
                             self.fail(e);
                         }
@@ -948,7 +978,7 @@ impl Studio {
                 ui.label("从微管示例开始，或用「创建」添加几何。在模型树或视图中点选对象后，右侧可改尺寸、材料与变换。隐藏仅影响显示，停用才会排除计算。");
                 ui.label("拖动旋转，Shift 拖动平移，滚轮缩放。Home 复位，Ctrl+X 看 XZ 剖面。选中点激励或监视面，点击剖面即可放置。");
                 ui.label("Ctrl+G 检查网格。格心供观察，Ex、Ey、Ez 为实际电边。进入求解页选择设备，预检后才能启动。");
-                ui.label("后端页可配对、查询和接入 Slurm 任务。关闭窗口只离开。已接收的输入不可改，重新提交会另开任务。");
+                ui.label("后端页可配对、查询和接入远端任务。关闭窗口只离开。已接收的输入不可改，重新提交会另开任务。");
                 ui.label("Ctrl+1 建模     Ctrl+2 求解     Ctrl+3 结果     Ctrl+4 后端\nCtrl+I 导入     Ctrl+S 保存     Ctrl+Z / Y 撤销或重做");
                 if ui.add(primary("知道了")).clicked(){self.help=false;}
             });

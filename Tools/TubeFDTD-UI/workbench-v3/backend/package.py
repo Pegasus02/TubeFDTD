@@ -1,43 +1,44 @@
-"""Build a Slurm backend archive from a verified local/deploy.py stage."""
+"""Build a reproducible Slurm backend archive from prepare.py --stage, offline."""
 import argparse
-import hashlib
+import gzip
 from io import BytesIO
-import json
 from pathlib import Path
+import sys
 import tarfile
 
 ROOT = Path(__file__).resolve().parent
-STAGE = ROOT.parent/"bin/remote-package"
+sys.path.insert(0, str(ROOT))
+from release_files import STAGE, assemble, sha
+sys.path.pop(0)
+
+SLURM = ("install.py", "posix_storage.py", "scheduler.py", "node.py")
 
 
 def build(output):
-    files = {name:(ROOT/name).read_bytes().replace(b"\r\n",b"\n") for name in
-             ("tubectl.py","install.py","storage.py","bundle.py","service.py","scheduler.py","node.py")}
-    for line in (STAGE/"SHA256SUMS").read_text(encoding="ascii").splitlines():
-        digest, name = line.split("  ")
-        data = (STAGE/name).read_bytes()
-        if not name.startswith("local/") or hashlib.sha256(data).hexdigest() != digest:
-            raise SystemExit("execution package digest mismatch")
-        files[name] = data
-    hashes = {k:hashlib.sha256(v).hexdigest() for k,v in files.items()}
-    release = "0.3.0-"+hashlib.sha256(json.dumps(hashes,sort_keys=True).encode()).hexdigest()[:12]
-    files["manifest.json"] = json.dumps(dict(release=release,protocol=1,files=hashes),
-                                         indent=2,sort_keys=True).encode()+b"\n"
-    folder = "TubeFDTD-backend-"+release
-    dest = output/(folder+".tar.gz")
+    release, files = assemble(STAGE, ROOT, SLURM, "0.3.0-", indent=2)
+    folder = "TubeFDTD-backend-" + release
+    output.mkdir(parents=True, exist_ok=True)
+    dest = output / (folder + ".tar.gz")
+    entries = {f"{folder}/{name}": data for name, data in sorted(files.items())}
     if not dest.exists():
-        with tarfile.open(dest,"x:gz") as tar:
-            for name,data in sorted(files.items()):
-                item = tarfile.TarInfo(folder+"/"+name)
+        with dest.open("xb") as raw, gzip.GzipFile("", "wb", fileobj=raw, mtime=0) as stream, \
+                tarfile.open(fileobj=stream, mode="w") as tar:
+            for name, data in entries.items():
+                item = tarfile.TarInfo(name)
                 item.size, item.mode = len(data), 0o600
-                tar.addfile(item,BytesIO(data))
-    with tarfile.open(dest,"r:gz") as tar:
-        if {n.name:tar.extractfile(n).read() for n in tar} != {folder+"/"+k:v for k,v in files.items()}:
-            raise SystemExit("archive mismatch")
-    return dest, folder, hashlib.sha256(dest.read_bytes()).hexdigest()
+                tar.addfile(item, BytesIO(data))
+    with tarfile.open(dest, "r:gz") as tar:
+        if tar.getnames() != list(entries) or any(
+                not member.isfile() or member.size != len(entries[member.name]) or
+                tar.extractfile(member).read() != entries[member.name] for member in tar):
+            raise ValueError("Slurm archive verification failed")
+    return dest, folder, sha(dest.read_bytes())
 
 
 if __name__ == "__main__":
-    p = argparse.ArgumentParser()
+    p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("outdir", type=Path)
-    print(build(p.parse_args().outdir))
+    try:
+        print(build(p.parse_args().outdir))
+    except (OSError, ValueError, tarfile.TarError) as exc:
+        p.error(str(exc))

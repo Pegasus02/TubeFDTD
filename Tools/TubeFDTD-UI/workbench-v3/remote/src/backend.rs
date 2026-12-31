@@ -3,6 +3,7 @@
 //! All public operations block, so the desktop runs them off its UI thread.
 use super::*;
 use std::env;
+mod catalog;
 mod receive;
 #[cfg(test)]
 mod tests;
@@ -37,7 +38,13 @@ pub fn new_id() -> Res<String> {
 fn code(c: &str) -> String {
     let problem = match c {
         "REVOKED" => "REVOKED:服务器已撤销此客户端，请联系管理员核验",
-        "PENDING" => "PENDING:尚未获准，请在独立 SSH 终端核验并批准本机客户端编号",
+        "PENDING" => {
+            "PENDING:尚未获准，请在 Slurm 登录节点或 Windows 工作站本机核验并批准客户端编号"
+        }
+        "CANCEL_NOT_SENT" => {
+            "CANCEL_NOT_SENT:取消请求未发出。请先修复命令或写入问题，重新连接并核对作业后可手动重试"
+        }
+        "QUEUE_REVIEW" => "QUEUE_REVIEW:单槽队列的任务记录待核实，请在工作站检查进程和退出凭据",
         "IDENTITY" => IDENTITY,
         "PROTOCOL" => PROTOCOL,
         "STALE" => "STALE:任务修订、作业或启动信息已变化，请刷新任务",
@@ -45,6 +52,7 @@ fn code(c: &str) -> String {
         "CONFLICT" => CONFLICT,
         "UNSUPPORTED" => INVALID,
         "BUSY" => "BUSY:当前资源或状态不允许此操作，请刷新",
+        "LIST_LIMIT" => catalog::LIMIT,
         "NO_QUOTA" | "NO_DEVICE" | "OWNER" | "HASH" | "INCOMPLETE" | "UNKNOWN" | "PERMISSION"
         | "BUDGET" | "RUNTIME" | "CONFIG" | "DUPLICATE" => return reason_text(c),
         _ if ident(c) => return format!("{c}:服务端拒绝操作，请核实任务与后端诊断"),
@@ -125,7 +133,18 @@ impl Transport for ssh::Ssh {
     fn rpc(&self, request: &Value) -> Res<Value> {
         let mut input = request.to_string();
         input.push('\n');
-        strict(&self.exec(RPC, input.as_bytes())?).map_err(|_| PROTOCOL.to_owned())
+        let reply = self.exec(RPC, input.as_bytes()).map_err(|e| {
+            if request["op"] == "list" && e.starts_with("BUDGET:") {
+                catalog::LIMIT.to_owned()
+            } else {
+                e
+            }
+        })?;
+        guard(
+            request["op"] != "list" || reply.len() <= MIB as usize,
+            catalog::LIMIT,
+        )?;
+        strict(&reply).map_err(|_| PROTOCOL.to_owned())
     }
     fn transfer(&self, cwd: &Path, batch: &str, resume: bool) -> Res<()> {
         if resume {
@@ -140,8 +159,13 @@ fn check_reply(v: &Value) -> Res<()> {
     guard(v["v"] == 1, PROTOCOL)?;
     if v["ok"] == false {
         if v["error"] == "MATERIAL_CONFLICT" {
-            let detail: String = v["detail"].as_str().unwrap_or("光学工程含异材重叠")
-                .chars().filter(|c| !c.is_control()).take(450).collect();
+            let detail: String = v["detail"]
+                .as_str()
+                .unwrap_or("光学工程含异材重叠")
+                .chars()
+                .filter(|c| !c.is_control())
+                .take(450)
+                .collect();
             return Err(format!("MATERIAL_CONFLICT:{detail}"));
         }
         return Err(code(v["error"].as_str().unwrap_or("PROTOCOL")));
@@ -308,7 +332,8 @@ impl Session<'_> {
                 guard(matches!(status, "pending" | "active"), PROTOCOL)?;
                 Ok(public(self.b, status))
             }
-            "list" | "capabilities" | "revoke" | "pending" | "audit" | "clients" => {
+            "list" => self.catalog(args),
+            "capabilities" | "revoke" | "pending" | "audit" | "clients" => {
                 guard(exact(&args, &[]), INVALID)?;
                 if op == "pending" {
                     return self.pending();
@@ -319,11 +344,6 @@ impl Session<'_> {
                         v["client_id"] == self.b["client_id"] && v["status"] == "revoked",
                         IDENTITY,
                     )?;
-                }
-                if op == "list" {
-                    for task in v["tasks"].as_array().ok_or(PROTOCOL)? {
-                        self.task(task, None)?
-                    }
                 }
                 Ok(v)
             }
@@ -395,8 +415,40 @@ impl Session<'_> {
         Ok(v)
     }
 
-    // Snapshot exactly two reviewed numerical files before opening a network
-    // connection. Replay from this snapshot even after the editor has changed.
+    fn snapshot_input(&self, dir: &Path, args: &Value) -> Res<()> {
+        let src = folder(self.root, string(&args["bundle"])?)?;
+        for (file, limit) in [("input.json", MIB), ("eps.bin", 32 * MIB)] {
+            let bytes = read(&src.join(file), limit)?;
+            let mut f = File::create_new(dir.join(file)).map_err(io)?;
+            f.write_all(&bytes).map_err(io)?;
+            f.sync_all().map_err(io)?;
+        }
+        let input = verify::input(dir, string(&args["input_sha256"])?)?;
+        verify::estimate(&input, args)?;
+        Ok(())
+    }
+
+    // An older client may have submitted a snapshot that today's preflight
+    // rejects. Only look up its authenticated receipt. Never reserve a stage.
+    fn reconcile_pending(&self, id: &str, rejection: String) -> Res<Value> {
+        let page = self.catalog(json!({}))?;
+        let mut matches = page["tasks"]
+            .as_array()
+            .ok_or(PROTOCOL)?
+            .iter()
+            .filter(|t| t["request_id"] == id);
+        let task = matches.next().ok_or(rejection)?;
+        guard(matches.next().is_none() && task["parent"] == "", CONFLICT)?;
+        // Return the same authenticated v1 envelope as stage/submit, without
+        // disclosing unrelated catalog rows or pagination metadata.
+        Ok(json!({
+            "ok": page["ok"], "v": page["v"],
+            "owner": page["owner"], "backend_id": page["backend_id"],
+            "task": task
+        }))
+    }
+
+    // Replay from the snapshot even after the editor has changed.
     fn send(&self, op: &str, args: Value) -> Res<Value> {
         let id = string(&args["request_id"])?;
         guard(uuid(id), INVALID)?;
@@ -426,21 +478,17 @@ impl Session<'_> {
         intent["op"] = json!(op);
         let base = child(&self.base()?, "requests")?;
         let _lock = lock(&base, &format!("{id}.lock"))?;
-        if !base.join(id).try_exists().map_err(io)? {
+        let replay = base.join(id).try_exists().map_err(io)?;
+        if !replay {
             let tmp = tempfile::Builder::new()
                 .prefix("staging-")
                 .tempdir_in(&base)
                 .map_err(io)?;
             if op == "submit" {
-                let src = folder(self.root, string(&args["bundle"])?)?;
-                for (file, limit) in [("input.json", MIB), ("eps.bin", 32 * MIB)] {
-                    let bytes = read(&src.join(file), limit)?;
-                    let mut f = File::create_new(tmp.path().join(file)).map_err(io)?;
-                    f.write_all(&bytes).map_err(io)?;
-                    f.sync_all().map_err(io)?;
-                }
-                let input = verify::input(tmp.path(), string(&args["input_sha256"])?)?;
-                verify::estimate(&input, &args)?;
+                // Only a fresh input rejection precedes both intent and RPC.
+                // The slash cannot occur in a service error code.
+                self.snapshot_input(tmp.path(), &args)
+                    .map_err(|e| format!("LOCAL_INPUT/{e}"))?;
             }
             persist(tmp.path(), "intent.json", &intent)?;
             fs::rename(tmp.path(), base.join(id)).map_err(io)?;
@@ -459,11 +507,14 @@ impl Session<'_> {
         )?;
         let v = if op == "submit" {
             let input = verify::input(&dir, string(&args["input_sha256"])?)?;
-            verify::estimate(&input, &args)?;
             let mut body = args.clone();
             body.as_object_mut().ok_or(INVALID)?.remove("bundle");
             body["eps_sha256"] = input["eps"]["sha256"].clone();
-            let r = self.rpc("stage", body.clone())?;
+            let r = match verify::estimate(&input, &args) {
+                Ok(_) => self.rpc("stage", body.clone())?,
+                Err(reason) if replay => self.reconcile_pending(id, reason)?,
+                Err(reason) => return Err(reason),
+            };
             let result = if r["task"].is_object() {
                 r
             } else {

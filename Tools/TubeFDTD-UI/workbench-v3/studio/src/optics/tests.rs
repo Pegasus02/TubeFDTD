@@ -164,9 +164,11 @@ fn narrow_review_draws_and_only_one_drop_is_accepted() {
     let dir = tempdir().unwrap();
     let mut a = studio(dir.path());
     a.execute(Intent::Demo);
-    let mut raw = RawInput::default();
-    raw.screen_rect = Some(Rect::from_min_size(Pos2::ZERO, vec2(780., 440.)));
-    raw.dropped_files = vec![DroppedFile::default(), DroppedFile::default()];
+    let raw = RawInput {
+        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(780., 440.))),
+        dropped_files: vec![DroppedFile::default(), DroppedFile::default()],
+        ..Default::default()
+    };
     let _ = ctx.run(raw, |ctx| a.draw(ctx));
     assert!(a.error.contains("一次拖入"));
     a.book.replace(Draft::new(sample()), None);

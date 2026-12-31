@@ -4,9 +4,21 @@ use super::*;
 use std::cell::RefCell;
 use std::collections::VecDeque;
 
+#[test]
+fn cancellation_feedback_distinguishes_no_delivery_from_a_lost_reply() {
+    let message = |code: &str| check_reply(&json!({"v":1, "ok":false, "error":code})).unwrap_err();
+    let unsent = message("CANCEL_NOT_SENT");
+    assert!(unsent.starts_with("CANCEL_NOT_SENT:") && unsent.contains("手动重试"));
+    for code in ["UNKNOWN", "QUEUE_REVIEW", "STALE"] {
+        assert!(!message(code).contains("手动重试"));
+    }
+    assert!(message("PENDING").contains("Windows"));
+}
+
 struct Mock {
     queue: RefCell<VecDeque<(&'static str, Res<Value>)>>,
     records: RefCell<Vec<String>>,
+    cursors: RefCell<Vec<Value>>,
     remote: tempfile::TempDir,
     fail_next: std::cell::Cell<bool>,
 }
@@ -15,6 +27,7 @@ impl Mock {
         Self {
             queue: RefCell::new(VecDeque::new()),
             records: RefCell::new(vec![]),
+            cursors: RefCell::new(vec![]),
             remote: tempfile::tempdir().unwrap(),
             fail_next: std::cell::Cell::new(false),
         }
@@ -44,6 +57,9 @@ impl Transport for Mock {
         let (op, response) = self.queue.borrow_mut().pop_front().expect("unexpected RPC");
         assert_eq!(request["op"], op);
         assert_eq!(request["proof"], binding()["proof"]);
+        if op == "list" {
+            self.cursors.borrow_mut().push(request["after"].clone());
+        }
         if matches!(op, "stage" | "submit") {
             assert_eq!(request["request_id"], REQUEST);
             assert!(request.get("bundle").is_none());
@@ -186,21 +202,281 @@ fn gap_and_cancel_identity_never_advance_by_guessing() {
 }
 
 #[test]
+fn list_reconnects_from_start_and_validates_every_page() {
+    let home = tempfile::tempdir().unwrap();
+    let link = Mock::new();
+    let b = binding();
+    let sess = Session {
+        root: home.path(),
+        link: &link,
+        b: &b,
+    };
+    let mut old = task(&json!({"input_sha256":sha(b"x"),"eps_sha256":sha(b"y")}));
+    old["accepted"] = json!(1);
+    let mut new = old.clone();
+    new["task_id"] = json!(REQUEST);
+    new["accepted"] = json!(2);
+    let first = json!({"tasks":[old],"damaged":[],"next":TASK});
+    link.push("list", first.clone());
+    link.queue
+        .borrow_mut()
+        .push_back(("list", Err("NETWORK".into())));
+    assert_eq!(sess.dispatch("list", json!({})).unwrap_err(), "NETWORK");
+    link.push("list", first.clone());
+    link.push("list", json!({"tasks":[new],"damaged":["xyz"],"next":null}));
+    let response = sess.dispatch("list", json!({})).unwrap();
+    assert_eq!(response["tasks"], json!([new, old]));
+    assert_eq!(response["damaged"], json!(["xyz"]));
+    assert_eq!(
+        *link.cursors.borrow(),
+        vec![Value::Null, json!(TASK), Value::Null, json!(TASK)]
+    );
+    link.push("list", first.clone());
+    link.push("list", first.clone());
+    assert_eq!(sess.dispatch("list", json!({})).unwrap_err(), PROTOCOL);
+    new["owner"] = json!("someone_else");
+    link.push("list", first);
+    link.push("list", json!({"tasks":[new],"damaged":[],"next":null}));
+    assert_eq!(sess.dispatch("list", json!({})).unwrap_err(), IDENTITY);
+    link.check();
+}
+
+#[test]
+fn legacy_list_and_explicit_pages_keep_status_independent() {
+    let home = tempfile::tempdir().unwrap();
+    let link = Mock::new();
+    let b = binding();
+    let sess = Session {
+        root: home.path(),
+        link: &link,
+        b: &b,
+    };
+    let row = task(&json!({"input_sha256":sha(b"x"),"eps_sha256":sha(b"y")}));
+    let list = |args| sess.dispatch("list", args);
+    link.push("list", json!({"tasks":[row],"damaged":[]}));
+    assert_eq!(list(json!({})).unwrap()["tasks"][0], row);
+    assert!(list(json!({"page_size":513})).is_err());
+    assert!(list(json!({"page_size":2,"after":"../x"})).is_err());
+    link.push("list", json!({"tasks":[],"damaged":["bad"],"next":"bad"}));
+    assert_eq!(list(json!({"page_size":1})).unwrap()["next"], "bad");
+    link.push("list", json!({"tasks":[],"damaged":[],"next":null}));
+    assert!(list(json!({"page_size":1,"after":"bad"})).is_ok());
+    assert_eq!(link.cursors.borrow().last(), Some(&json!("bad")));
+    link.push("status", json!({"task":row}));
+    let got = sess.dispatch("status", json!({"task_id":TASK})).unwrap();
+    assert_eq!(got["task"], row);
+    link.check();
+}
+
+#[test]
 fn clone_needs_matching_material_checks_and_reports_both_objects() {
     let home = tempfile::tempdir().unwrap();
     let link = Mock::new();
     let b = binding();
-    let sess = Session { root: home.path(), link: &link, b: &b };
+    let sess = Session {
+        root: home.path(),
+        link: &link,
+        b: &b,
+    };
     let request = json!({"task_id":TASK,"request_id":REQUEST});
     link.push("hello", json!({"adapter_sha256":sha(b"previous adapter")}));
-    assert_eq!(sess.dispatch("clone", request.clone()).unwrap_err(), ADAPTER);
-    link.push("hello", json!({"adapter_sha256":sha(include_bytes!("../../../local/adapter.json"))}));
-    link.queue.borrow_mut().push_back(("clone",Ok(json!({
-        "v":1,"ok":false,"error":"MATERIAL_CONFLICT","detail":"o2 glass 与 o5 inset 异材重叠"
-    }))));
+    assert_eq!(
+        sess.dispatch("clone", request.clone()).unwrap_err(),
+        ADAPTER
+    );
+    link.push(
+        "hello",
+        json!({"adapter_sha256":sha(include_bytes!("../../../local/adapter.json"))}),
+    );
+    link.queue.borrow_mut().push_back((
+        "clone",
+        Ok(json!({
+            "v":1,"ok":false,"error":"MATERIAL_CONFLICT","detail":"o2 glass 与 o5 inset 异材重叠"
+        })),
+    ));
     let reason = sess.dispatch("clone", request).unwrap_err();
     assert!(reason.starts_with("MATERIAL_CONFLICT:"));
     assert!(reason.contains("o2 glass") && reason.contains("o5 inset"));
+    assert!(link.records.borrow().is_empty());
+    link.check();
+}
+
+#[test]
+fn input_rejection_is_local_only_before_the_first_intent() {
+    let home = tempfile::tempdir().unwrap();
+    let link = Mock::new();
+    let b = binding();
+    let sess = Session {
+        root: home.path(),
+        link: &link,
+        b: &b,
+    };
+    let (fixture, _) = verify::tests::inert_result();
+    let bundle = child(home.path(), "bundle").unwrap();
+    let mut input = strict(&fs::read(fixture.path().join("input.json")).unwrap()).unwrap();
+    input["physics"]["source"]["amplitude_v_m"] = json!(1e-40);
+    let bytes = serde_json::to_vec(&input).unwrap();
+    fs::write(bundle.join("input.json"), &bytes).unwrap();
+    fs::copy(fixture.path().join("eps.bin"), bundle.join("eps.bin")).unwrap();
+    let args = json!({"bundle":"bundle","input_sha256":sha(&bytes),
+        "request_id":REQUEST,"precision":"fp32","engine":"remote.cpu"});
+    // Mock has no expected RPC, including hello.
+    let reason = sess.dispatch("submit", args.clone()).unwrap_err();
+    assert!(reason.starts_with("LOCAL_INPUT/BAD_GRID:"));
+    assert_eq!(sess.pending().unwrap()["requests"], json!([]));
+    assert!(link.records.borrow().is_empty());
+    for code in ["LOCAL_INPUT", "LOCAL_INPUT/BAD_GRID", "BAD_GRID"] {
+        let error = check_reply(&json!({"v":1,"ok":false,"error":code})).unwrap_err();
+        assert!(!error.starts_with("LOCAL_INPUT/"));
+    }
+
+    // The same bytes in a pending snapshot could already have been submitted.
+    let requests = child(&sess.base().unwrap(), "requests").unwrap();
+    let dir = child(&requests, REQUEST).unwrap();
+    let mut intent = args.clone();
+    intent["op"] = json!("submit");
+    persist(&dir, "intent.json", &intent).unwrap();
+    for file in ["input.json", "eps.bin"] {
+        fs::copy(bundle.join(file), dir.join(file)).unwrap();
+    }
+    link.push(
+        "hello",
+        json!({"adapter_sha256":sha(include_bytes!("../../../local/adapter.json"))}),
+    );
+    link.push("list", json!({"tasks":[],"damaged":[]}));
+    let replay = sess.dispatch("submit", args).unwrap_err();
+    assert!(replay.starts_with("BAD_GRID:"));
+    assert_eq!(sess.pending().unwrap()["requests"], json!([intent]));
+    assert!(link.records.borrow().is_empty());
+    link.check();
+}
+
+#[test]
+fn legacy_pending_input_rejection_recovers_only_the_matching_remote_task() {
+    let home = tempfile::tempdir().unwrap();
+    let link = Mock::new();
+    let b = binding();
+    let sess = Session {
+        root: home.path(),
+        link: &link,
+        b: &b,
+    };
+    let (fixture, mut manifest) = verify::tests::inert_result();
+    let mut input = strict(&fs::read(fixture.path().join("input.json")).unwrap()).unwrap();
+    input["physics"]["monitors"][0]["id"] = json!("fixture_only");
+    let bytes = serde_json::to_vec(&input).unwrap();
+    manifest["input_sha256"] = json!(sha(&bytes));
+    let args = json!({"bundle":"bundle","input_sha256":sha(&bytes),
+        "request_id":REQUEST,"precision":"fp32","engine":"remote.cpu"});
+    let requests = child(&sess.base().unwrap(), "requests").unwrap();
+    let dir = child(&requests, REQUEST).unwrap();
+    let mut intent = args.clone();
+    intent["op"] = json!("submit");
+    persist(&dir, "intent.json", &intent).unwrap();
+    fs::write(dir.join("input.json"), bytes).unwrap();
+    fs::copy(fixture.path().join("eps.bin"), dir.join("eps.bin")).unwrap();
+    let mut matching = task(&manifest);
+    matching["parent"] = json!("");
+    let replay = |tasks: Value| {
+        link.push(
+            "hello",
+            json!({"adapter_sha256":sha(include_bytes!("../../../local/adapter.json"))}),
+        );
+        link.push("list", json!({"tasks":tasks,"damaged":[]}));
+        sess.dispatch("submit", args.clone())
+    };
+    let mut wrong = matching.clone();
+    wrong["eps_sha256"] = json!(sha(b"other"));
+    assert_eq!(replay(json!([wrong])).unwrap_err(), CONFLICT);
+    let mut duplicate = matching.clone();
+    duplicate["task_id"] = json!(CLIENT);
+    assert_eq!(replay(json!([matching, duplicate])).unwrap_err(), CONFLICT);
+    wrong = matching.clone();
+    wrong["parent"] = json!(CLIENT);
+    assert_eq!(replay(json!([wrong])).unwrap_err(), CONFLICT);
+    assert!(!dir.join("receipt.json").exists());
+    let recovered = replay(json!([matching])).unwrap();
+    check_reply(&recovered).unwrap();
+    assert_eq!(
+        recovered,
+        json!({"ok":true,"v":1,"owner":"alice","backend_id":INSTANCE,"task":matching})
+    );
+    assert_eq!(
+        strict(&fs::read(dir.join("receipt.json")).unwrap()).unwrap(),
+        matching
+    );
+    assert_eq!(sess.pending().unwrap()["requests"], json!([]));
+    assert!(link.records.borrow().is_empty());
+    link.check();
+}
+
+#[test]
+fn reserved_cad_asset_stops_before_intent_but_preserves_legacy_reconciliation() {
+    let home = tempfile::tempdir().unwrap();
+    let link = Mock::new();
+    let b = binding();
+    let sess = Session {
+        root: home.path(),
+        link: &link,
+        b: &b,
+    };
+    let (fixture, mut manifest) = verify::tests::inert_result();
+    let bundle = child(home.path(), "bundle").unwrap();
+    let mut input = strict(&fs::read(fixture.path().join("input.json")).unwrap()).unwrap();
+    input["assets_sha256"] = json!({"fixture_only":sha(b"mesh")});
+    let bytes = serde_json::to_vec(&input).unwrap();
+    manifest["input_sha256"] = json!(sha(&bytes));
+    fs::write(bundle.join("input.json"), bytes).unwrap();
+    fs::copy(fixture.path().join("eps.bin"), bundle.join("eps.bin")).unwrap();
+    let requests = child(&sess.base().unwrap(), "requests").unwrap();
+    let dir = requests.join(REQUEST);
+    let args = json!({"bundle":"bundle","input_sha256":manifest["input_sha256"],
+        "request_id":REQUEST,"precision":"fp32","engine":"remote.cpu"});
+    // No RPC is queued. Even a hello or a stage request would fail the test.
+    for (engine, precision) in [
+        ("remote.cpu", "fp32"),
+        ("remote.cpu", "fp64"),
+        ("remote.gpu", "fp32"),
+    ] {
+        let mut fresh = args.clone();
+        fresh["engine"] = json!(engine);
+        fresh["precision"] = json!(precision);
+        for _ in 0..2 {
+            let reason = sess.dispatch("submit", fresh.clone()).unwrap_err();
+            assert!(
+                reason.starts_with("LOCAL_INPUT/UNSUPPORTED:") && reason.contains("fixture_only")
+            );
+            assert!(!dir.exists());
+        }
+    }
+    assert_eq!(sess.pending().unwrap()["requests"], json!([]));
+
+    // Simulate a prior client's pending request with the exact same bytes.
+    fs::create_dir(&dir).unwrap();
+    let mut intent = args.clone();
+    intent["op"] = json!("submit");
+    persist(&dir, "intent.json", &intent).unwrap();
+    for file in ["input.json", "eps.bin"] {
+        fs::copy(bundle.join(file), dir.join(file)).unwrap();
+    }
+    let mut matching = task(&manifest);
+    matching["parent"] = json!("");
+    let replay = |tasks: Value| {
+        link.push(
+            "hello",
+            json!({"adapter_sha256":sha(include_bytes!("../../../local/adapter.json"))}),
+        );
+        link.push("list", json!({"tasks":tasks,"damaged":[],"next":null}));
+        sess.dispatch("submit", args.clone())
+    };
+    assert!(replay(json!([])).unwrap_err().starts_with("UNSUPPORTED:"));
+    assert_eq!(sess.pending().unwrap()["requests"], json!([intent]));
+    let recovered = replay(json!([matching])).unwrap();
+    assert_eq!(
+        recovered,
+        json!({"ok":true,"v":1,"owner":"alice","backend_id":INSTANCE,"task":matching})
+    );
+    assert_eq!(sess.pending().unwrap()["requests"], json!([]));
     assert!(link.records.borrow().is_empty());
     link.check();
 }

@@ -16,7 +16,11 @@ impl api::Port for Stub {
 }
 #[cfg(feature = "fixture")]
 fn root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(4).unwrap().to_path_buf()
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .ancestors()
+        .nth(4)
+        .unwrap()
+        .to_path_buf()
 }
 #[test]
 fn guard_paths_versions_and_disk_changes() {
@@ -53,11 +57,15 @@ fn guard_paths_versions_and_disk_changes() {
 #[test]
 fn save_reopen_history_undo_redo() {
     let tmp = tempdir().unwrap();
+    let legacy = std::env::var_os("TUBEFDTD_LEGACY_RESULT").map(PathBuf::from);
     let mut app = Studio::new(
         Box::new(Stub(Default::default())),
         Options {
             root: tmp.path().into(),
-            legacy: None,
+            legacy: legacy
+                .as_ref()
+                .and_then(|p| p.parent()?.parent())
+                .map(Path::to_owned),
         },
         true,
     );
@@ -81,8 +89,9 @@ fn save_reopen_history_undo_redo() {
     assert!(app.book.dirty);
     assert_eq!(app.book.draft.scene, expected);
     assert_eq!(doc(&first).unwrap(), scene);
-    if let Some(legacy) = std::env::var_os("TUBEFDTD_LEGACY_RESULT").map(PathBuf::from) {
-        app.read_old(legacy);
+    if let Some(legacy) = legacy {
+        let (entry, _) = app.history.old.iter().find(|(p, _)| *p == legacy).unwrap();
+        app.read_old(entry.clone());
         assert!(app.history.reader.legacy(), "{}", app.history.err);
         assert_eq!(app.history.reader.snapshot().unwrap()["steps"], 96);
         app.switch(Page::Model);

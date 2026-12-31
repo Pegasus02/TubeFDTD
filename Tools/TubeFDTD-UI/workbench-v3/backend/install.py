@@ -43,7 +43,12 @@ def check_release(path):
     manifest = json.loads((path/"manifest.json").read_bytes())
     check(manifest["protocol"] == 1 and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.-]{1,63}",manifest["release"]))
     names = set(manifest["files"])
-    check({"tubectl.py","service.py","node.py","scheduler.py","local/adapter.json","storage.py","bundle.py"} <= names)
+    required = {"tubectl.py", "service.py", "node.py", "scheduler.py",
+                "local/adapter.json", "storage.py", "bundle.py"}
+    # Already installed v1 releases used inline POSIX storage and can be reactivated.
+    if path == BASE:
+        required.add("posix_storage.py")
+    check(required <= names)
     for name, digest in manifest["files"].items():
         p = path/name
         check(name and p.resolve() == p and path in p.parents and p.is_file() and
